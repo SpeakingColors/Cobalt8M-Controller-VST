@@ -205,7 +205,7 @@ public:
     //============================================================================== the synth's own menu settings
     // -1: the synth has not told it (or cannot) and it was not set here since the cable went in.
     int menuValue(const cobalt::Setting& s) const { if (s.reported()) { const auto i = link.told.find(s.cmd[0]); return i == link.told.end() ? -1 : i->second; } const auto i = menuChosen.find(s.id); return i == menuChosen.end() ? -1 : i->second; }
-    void readMenu(bool quiet = false) { if (! direct() || ! isOnline || working() || busyWriting) { if (! quiet) blocked(); return; } link.readMenu([this, quiet] (bool ok, const std::string&) { if (! quiet || ! ok) say(ok ? "Read the settings of the synth." : "The synth did not tell its settings. You can still change them."); }); }
+    void readMenu(bool quiet = false) { if (! direct() || ! isOnline || working() || busyWriting) { if (! quiet) blocked(); return; } link.readMenu([this, quiet] (bool ok, const std::string&) { const bool any = ok || ! link.told.empty(); if (! quiet || ! any) say(any ? "Read the settings of the synth." : "The synth did not tell its settings. You can still change them."); }); }
     void setMenu(const cobalt::Setting& s, int v)
     {
         if (blocked() || ! link.setMenu(s, v)) return; if (s.reported()) link.told[s.cmd[0]] = v; else menuChosen[s.id] = v; ++link.toldCount;

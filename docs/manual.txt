@@ -62,5 +62,4 @@ Cobalt8M Controller puts your Modal Cobalt8M inside your DAW. Every part of a pa
 - Cutoff, LFO rate and delay time are shown as the numbers the synth uses, not in Hz or milliseconds. Those need to be measured on a real unit.
 - Omni, sync configuration and joystick calibration are left to the synth's own menu.
 - The synth settings page was built from how the official editor sends these settings. Whether the synth tells all of them when it is asked is not known yet: what it does not tell is shown as "not read" or "not known".
-- Three values are shown as the synth's plain numbers because their real unit is not known: cutoff, LFO rate and delay time.
 - Free and open source (AGPL-3.0-or-later). It collects nothing and never goes online.
