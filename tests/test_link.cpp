@@ -34,7 +34,7 @@ int main(int argc, char** argv)
     CHECK(frame(0x17, { 1, 2 }) == Bytes({ 0xF0, 0, 0x21, 7, 0x19, 0x17, 1, 2, 0xF7 })); CHECK(! isCobalt({ 0xF0, 0, 0x21, 7, 0x18, 0x17, 1, 0xF7 })); CHECK(! isCobalt({ 0xF0, 0, 0x21, 7, 0x19, 0x90, 1, 0xF7 })); CHECK(! isCobalt({}));
     CHECK(cleanName("  A\nB\xC3\xA9 ") == "AB" && cleanName(std::string(50, 'x')).size() == kMaxName);
     {   // reading, both orders of data and name
-        for (bool nf : { false, true }) { Rig r; r.sim.nameFirst = nf; bool ok = false; Preset got; r.link.hello([&] (bool o, const std::string&) { ok = o; }); r.run(100); CHECK(ok && r.link.firmware == "2.1");
+        for (bool nf : { false, true }) { Rig r; r.sim.nameFirst = nf; bool ok = false; Preset got; r.link.hello([&] (bool o, const std::string&) { ok = o; }); r.run(300); CHECK(ok && r.link.firmware == "2.1" && ! r.link.taken); CHECK(r.sim.seen.size() == 2 && r.sim.seen[0] == (Bytes { 0xF0, 0, 0x21, 7, 0x64, 1, 1, 0xF7 }) && r.sim.seen[1] == frame(0x01, { 4, 0 }));
             r.link.readSlot(Type::Patch, 2, 31, [&] (bool o, const Preset& p, const std::string&) { ok = o; got = p; }); ok = false; r.run(100); CHECK(ok && got.name == "P2-31" && got.bank == 2 && got.slot == 31 && got.data.size() == 128);
             r.sim.edit[0] = r.sim.mem[0][456]; ok = false; r.link.readCurrent([&] (bool o, const Preset& p, const std::string&) { ok = o; got = p; }); r.run(100); CHECK(ok && got.bank == 4 && got.slot == 56 && got.name == "P4-56"); }
     }

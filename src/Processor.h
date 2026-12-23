@@ -43,6 +43,7 @@ public:
         for (size_t b = 0; b < cobalt::kPatchBytes; ++b) byteSlot[b] = cobalt::patchIds()[b] ? findSlot(cobalt::patchIds()[b]) : -1;
         initPatch = buildPatch(); history.push_back(initPatch); ab[0] = ab[1] = initPatch;
         port.onReceive = [this] (const juce::uint8* d, int len) { receiveFromSynth(d, len); };
+        { const auto b = cobalt::Link::editorLeaves(); port.goodbye = juce::MidiMessage(b.data(), int(b.size())); }
         port.collect = [this] (juce::MidiBuffer& m) { collect(m); for (const auto x : m) messages.add(true, x.data, x.numBytes); };
         link.onCurrent = [this] (const Preset& p) { if (! busyWriting) applyFromSynth(p, false); };
         link.onName = [this] (int b, int s, const std::string& nm) { if (! busyWriting) setShown(b, s, nm); };
@@ -63,9 +64,10 @@ public:
     void setValue(const char* id, int v) { const int i = findSlot(id); if (i < 0) return; auto* p = slots[size_t(i)].param; p->beginChangeGesture(); p->setValueNotifyingHost(p->convertTo0to1(float(juce::jlimit(p->getRange().getStart(), p->getRange().getEnd(), v)))); p->endChangeGesture(); }
 
     //============================================================================== options
-    struct Options { juce::String midiPort, soundIn; int filters = Notes | Controls | Bend | Programs; bool sendOnLoad = true, clock = false, bubbles = true; } options;
+    struct Options { juce::String midiPort, soundIn; int filters = Notes | Controls | Bend | Programs; bool sendOnLoad = true, clock = false, bubbles = true; int width = 0; } options;        // width: of the window, 0 = not chosen yet
     struct Ui { int page = 0, bank = 0, type = 0; bool swap = false; } ui;
     void optionsChanged() { filterBits = options.filters; clockOut = options.clock; if (autoConnect) saveSetup(); updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true)); }
+    void keepWidth(int w) { if (w == options.width) return; options.width = w; if (autoConnect) saveSetup(); }
     void choosePort(const juce::String& n) { options.midiPort = n; optionsChanged(); connectMidi(); }
     void chooseSound(const juce::String& id) { options.soundIn = id; optionsChanged(); connectSound(); }
     juce::StringArray portNames() const { return SynthPort::names(); }
@@ -219,7 +221,11 @@ public:
         if (working() || busyWriting) { say("One moment, still busy."); return; }
         auto r = std::make_shared<juce::StringArray>(); r->add("Cobalt8M Controller check, version " + juce::String(JucePlugin_VersionString)); r->add("System: " + juce::SystemStats::getOperatingSystemName() + ", " + juce::String(wrapperType == wrapperType_Standalone ? "standalone app" : wrapperType == wrapperType_VST3 ? "VST3" : "other") + ", " + juce::PluginHostType().getHostDescription());
         r->add("Status: " + linkText() + ", port \"" + port.name + "\", firmware " + (firmware().isEmpty() ? juce::String("not read") : firmware()) + ", channel " + juce::String(link.channel)); r->add("Ports: " + portNames().joinIntoString(" | "));
-        if (! direct() || ! isOnline) { r->add("The synth was not connected, so nothing could be read."); finishCheck(r, done); return; }
+        if (! direct() || ! isOnline) { 
+            r->add("The synth was not connected, so nothing could be read.");
+            if (! direct()) { finishCheck(r, done); return; }
+            startJob("Listening", 1); saying = true; link.reset(); link.probe([this, r, done] (bool, const std::string&) { saying = false; endJob(); r->add("Heard since the plugin opened: " + juce::String(heardCount.load()) + " messages, " + juce::String(tickCount.load()) + " of them clock ticks."); finishCheck(r, done); }); return;
+        }
         startJob("Checking", 9); checkStep(0, r, juce::Time::getMillisecondCounter(), done);
     }
     juce::File reportDir() const { return dataDir().getChildFile("reports"); }
@@ -362,7 +368,7 @@ private:
     }
     void receiveFromSynth(const juce::uint8* d, int len)             // MIDI thread
     {
-        if (len > 1) messages.add(false, d, len);        // not the clock ticks
+        ++heardCount; if (len > 1) messages.add(false, d, len); else ++tickCount;        // clock ticks are only counted
         if (len > 3) { if (d[0] == 0xF0 && len < 65536) { const juce::ScopedLock l(inLock); if (inbox.size() < 4096) inbox.emplace_back(d, d + len); } return; }
         if (len < 2) return; const int kind = d[0] & 0xF0;
         if (kind == 0xC0) { synthMoved = true; return; }
@@ -387,7 +393,7 @@ private:
         if (again) { again = false; if (autoConnect) connectMidi(); }
         if (direct())
         {
-            if (! isOnline && ! saying && (helloAt == 0 || int(now - helloAt) > (helloTries < 3 ? 900 : 4000))) { helloAt = now | 1; ++helloTries; saying = true; link.hello([this] (bool ok, const std::string&) { saying = false; if (ok) { isOnline = true; helloTries = 0; if (recall) { recall = false; sendRecall = true; } else readSynth(); } }); }
+            if (! isOnline && ! saying && (helloAt == 0 || int(now - helloAt) > (helloTries < 3 ? 900 : 4000))) { helloAt = now | 1; ++helloTries; saying = true; link.hello([this] (bool ok, const std::string&) { saying = false; if (ok) { isOnline = true; port.greeted = true; helloTries = 0; if (link.taken) say("Another editor may be connected to the synth. Close MODALapp if something is odd."); if (recall) { recall = false; sendRecall = true; } else readSynth(); } }); }
             if (isOnline && sendRecall) { sendRecall = recall = false; link.sendPatch(buildPatch()); say("The project's sound was sent to the synth."); }
             if (synthMoved.exchange(false) && ! busyWriting) readAt = (now + 150) | 1;
             if (readAt != 0 && int(now - readAt) >= 0) { readAt = 0; if (isOnline && ! busyWriting) readSynth(); }
@@ -477,13 +483,13 @@ private:
         const double per = sampleRate * 60.0 / (bpm * 24.0); const juce::uint8 tick = 0xF8; for (; clockPhase < samples; clockPhase += per) port.at(now + clockPhase * ms, &tick, 1); clockPhase -= samples;
     }
 
-    void writeOptions(juce::XmlElement& x) const { x.setAttribute("port", options.midiPort); x.setAttribute("sound", options.soundIn); x.setAttribute("filters", options.filters); x.setAttribute("send_on_load", options.sendOnLoad ? 1 : 0); x.setAttribute("clock", options.clock ? 1 : 0); x.setAttribute("bubbles", options.bubbles ? 1 : 0); }
-    void readOptions(const juce::XmlElement& x) { options.midiPort = x.getStringAttribute("port", options.midiPort); options.soundIn = x.getStringAttribute("sound", options.soundIn); options.filters = x.getIntAttribute("filters", options.filters) & 15; options.sendOnLoad = x.getIntAttribute("send_on_load", options.sendOnLoad ? 1 : 0) != 0; options.clock = x.getIntAttribute("clock", options.clock ? 1 : 0) != 0; options.bubbles = x.getIntAttribute("bubbles", options.bubbles ? 1 : 0) != 0; }
+    void writeOptions(juce::XmlElement& x) const { x.setAttribute("port", options.midiPort); x.setAttribute("sound", options.soundIn); x.setAttribute("filters", options.filters); x.setAttribute("send_on_load", options.sendOnLoad ? 1 : 0); x.setAttribute("clock", options.clock ? 1 : 0); x.setAttribute("bubbles", options.bubbles ? 1 : 0); if (options.width > 0) x.setAttribute("width", options.width); }
+    void readOptions(const juce::XmlElement& x) { options.midiPort = x.getStringAttribute("port", options.midiPort); options.soundIn = x.getStringAttribute("sound", options.soundIn); options.filters = x.getIntAttribute("filters", options.filters) & 15; options.sendOnLoad = x.getIntAttribute("send_on_load", options.sendOnLoad ? 1 : 0) != 0; options.clock = x.getIntAttribute("clock", options.clock ? 1 : 0) != 0; options.bubbles = x.getIntAttribute("bubbles", options.bubbles ? 1 : 0) != 0; options.width = juce::jlimit(0, 3600, x.getIntAttribute("width", options.width)); }
     juce::File setupFile() const { return dataDir().getChildFile("my-setup.xml"); }
     void saveSetup() { juce::XmlElement x("COBALTSETUP"); writeOptions(x); x.setAttribute("channel", channelParam->get()); dataDir().createDirectory(); x.writeTo(setupFile()); }
     void loadSetup() { if (auto x = juce::parseXML(setupFile())) if (x->hasTagName("COBALTSETUP")) { readOptions(*x); *channelParam = juce::jlimit(1, 16, x->getIntAttribute("channel", 1)); filterBits = options.filters; clockOut = options.clock; soundAgain = options.soundIn.isNotEmpty(); } }
 
-    MessageLog messages; std::map<std::string, int> menuChosen; ctl::Decoder decoder, fromSynth; ctl::LoopGuard guard; cobalt::Link link;
+    std::atomic<int> heardCount { 0 }, tickCount { 0 }; MessageLog messages; std::map<std::string, int> menuChosen; ctl::Decoder decoder, fromSynth; ctl::LoopGuard guard; cobalt::Link link;
     double sampleRate = 48000.0, clockPhase = 0; int blockSize = 512; int64_t clock = 0; bool autoConnect = true;
     juce::AbstractFifo fifo { 256 }; std::array<uint32_t, 256> ring {};
     std::unique_ptr<std::atomic<int>[]> pending, incoming; std::unique_ptr<std::atomic<juce::uint32>[]> movedAt; std::unique_ptr<std::atomic<bool>[]> silent; std::vector<int> byMap; std::array<int, cobalt::kPatchBytes> byteSlot {}; int rotate = 0;

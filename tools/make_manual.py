@@ -13,7 +13,7 @@ h1 = ParagraphStyle('h1', fontName='Helvetica-Bold', fontSize=22, leading=27, te
 h2 = ParagraphStyle('h2', fontName='Helvetica-Bold', fontSize=13, textColor=colors.HexColor('#7900E3'), spaceBefore=12, spaceAfter=4)
 body = ParagraphStyle('b', fontName='Helvetica', fontSize=10, leading=13.5, spaceAfter=4)
 esc = lambda s: s.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
-story = [Paragraph('Cobalt8M Controller', h1), Paragraph('Studio 87. Version 0.4.1. Free and open source (AGPL-3.0-or-later).', body)]
+story = [Paragraph('Cobalt8M Controller', h1), Paragraph('Studio 87. Version 0.4.2. Free and open source (AGPL-3.0-or-later).', body)]
 sections, cur = [], None
 for line in open(txt, encoding='utf-8').read().splitlines():
     if line.startswith('# '): cur = (line[2:].strip(), []); sections.append(cur)

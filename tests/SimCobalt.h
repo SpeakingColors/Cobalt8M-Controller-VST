@@ -7,7 +7,7 @@ struct SimCobalt
 {
     using Bytes = cobalt::Bytes; using Preset = cobalt::Preset; using Type = cobalt::Type;
     std::map<int, Preset> mem[3]; Preset edit[3]; std::deque<Bytes> out; std::vector<Bytes> seen;
-    bool dead = false, noAck = false, nameFirst = false, dropStore = false, corrupt = false, noName = false, half = false; int writes = 0; std::map<int, int> menu { { 0x0A, 0 }, { 0x23, 1 }, { 0x2A, 2 }, { 0x46, 15 }, { 0x3C, 64 } };        // some of its own settings
+    bool dead = false, noAck = false, nameFirst = false, dropStore = false, corrupt = false, noName = false, half = false, strict = false, met = false, open = false; int writes = 0; std::map<int, int> menu { { 0x0A, 0 }, { 0x23, 1 }, { 0x2A, 2 }, { 0x46, 15 }, { 0x3C, 64 } };        // some of its own settings
     SimCobalt()
     {
         for (int t = 0; t < 3; ++t) for (int b = 0; b < cobalt::kBanks; ++b) for (int s = 0; s < cobalt::kSlots; ++s)
@@ -18,9 +18,11 @@ struct SimCobalt
     void answer(const Preset& p) { auto d = p.messages(); const auto n = p.nameMessage(); if (corrupt) d.back()[20] ^= 1; if (half) d.resize(1); if (nameFirst && ! noName) out.push_back(n); for (auto& x : d) out.push_back(x); if (! nameFirst && ! noName) out.push_back(n); }
     void in(const Bytes& m)
     {
-        seen.push_back(m); if (dead || ! cobalt::isCobalt(m)) return; const uint8_t c = m[5];
-        if (c == 0x01 && m[6] == 1) { out.push_back(cobalt::frame(0x09, { 2, 1 })); return; }
-        if (c == 0x01 && m[6] == 4) { for (auto [k, v] : menu) out.push_back(cobalt::frame(uint8_t(k), { uint8_t(v) })); return; }
+        seen.push_back(m); if (dead) return; if (m == Bytes { 0xF0, 0, 0x21, 7, 0x64, 1, 1, 0xF7 }) { met = true; out.push_back(cobalt::frame(0x01, { 2, 0x7F, 0 })); return; }
+        if (! cobalt::isCobalt(m)) return; const uint8_t c = m[5];
+        if (c == 0x01 && m[6] == 4 && (met || ! strict)) { open = m[7] == 0; if (! open) return; } else if (strict && ! open) return;      // silent until an editor has introduced itself
+        if (c == 0x01 && m[6] == 1) return;
+        if (c == 0x01 && m[6] == 4) { out.push_back(cobalt::frame(0x09, { 2, 1 })); for (auto [k, v] : menu) out.push_back(cobalt::frame(uint8_t(k), { uint8_t(v) })); return; }
         for (auto& s : cobalt::synthMenu()) if (s.cmd[0] == c && s.reported()) { menu[c] = m[6]; return; }
         if (c == 0x01 && m[6] == 3) { answer(edit[0]); return; }
         if (typeOf(c, 0) != Type(9)) { const auto t = typeOf(c, 0); const int k = m[6] * 100 + m[7]; if (mem[int(t)].count(k)) answer(mem[int(t)][k]); return; }

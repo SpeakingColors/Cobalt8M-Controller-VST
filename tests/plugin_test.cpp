@@ -10,7 +10,7 @@ using Type = cobalt::Type;
 struct Rig
 {
     SimCobalt sim; juce::CriticalSection lock; std::deque<cobalt::Bytes> back; std::vector<juce::MidiMessage> shorts; CtlProcessor proc { false };
-    Rig(bool connect = true) { proc.prepareToPlay(48000, 256); if (connect) plug(); }
+    Rig(bool connect = true) { sim.strict = true; proc.prepareToPlay(48000, 256); if (connect) plug(); }
     ~Rig() { proc.port.close(); }
     void plug() { proc.connectTest([this] (const juce::MidiMessage& m) { const juce::ScopedLock l(lock); if (! m.isSysEx()) { shorts.push_back(m); if (m.isProgramChange()) sim.edit[0] = sim.mem[0][bank * 100 + m.getProgramChangeNumber()]; if (m.isController() && m.getControllerNumber() == 0) bank = m.getControllerValue(); return; } const auto* d = m.getRawData(); sim.in(cobalt::Bytes(d, d + m.getRawDataSize())); while (! sim.out.empty()) { back.push_back(sim.out.front()); sim.out.pop_front(); } }); }
     int bank = 0;
@@ -82,6 +82,10 @@ static void report()
     CHECK(f.existsAsFile() && t.contains("firmware 2.1") && t.contains("patch 0-00: \"P0-0\"") && t.contains("sequence 0-03") && t.contains("4120 bytes") && t.contains("FX preset 0-00") && ! t.contains("NOT READ") && ! t.contains("FAILED") && t.contains("f0 00 21 07 19 10 01 03")); CHECK(r.sim.writes == 0);
     for (auto& m : r.sim.seen) CHECK(m[5] == 0x01 || m[5] == 0x17 || m[5] == 0x1B || m[5] == 0x3E);       // questions only
     r.sim.half = true; r.proc.checkSynth([&] (juce::File x) { f = x; }); CHECK(r.settle()); CHECK(f.loadFileAsString().contains("NOT READ, only a part of it came")); r.sim.half = false;
+    {   // nothing answers: it still asks a few harmless things and writes them down
+        Rig q; q.sim.dead = true; q.run(200); juce::File g; q.proc.checkSynth([&] (juce::File x) { g = x; }); q.run(5200); const auto u = g.loadFileAsString(); CHECK(u.contains("f0 7e 7f 06 01 f7") && u.contains("f0 00 21 07 64 01 01 f7") && u.contains("Heard since")); CHECK(q.sim.writes == 0);
+        q.sim.dead = false; q.run(5000); CHECK(q.proc.online()); q.sim.seen.clear(); q.proc.port.close(); CHECK(! q.sim.seen.empty() && q.sim.seen.back() == cobalt::Link::editorLeaves() && ! q.sim.open);
+    }
     CtlProcessor p(false); bool made = false; p.checkSynth([&] (juce::File x) { made = x.loadFileAsString().contains("not connected"); }); CHECK(made);
     CHECK(! t.contains(juce::File::getSpecialLocation(juce::File::userHomeDirectory).getFullPathName() + "/"));
 }
@@ -131,6 +135,10 @@ static void window()
       for (auto& s : cobalt::synthMenu()) { r.sim.seen.clear(); CHECK(click("synth " + s.id)); CHECK(r.sim.seen.empty()); if (v.menuOpen()) CHECK(click("menu:" + juce::String(s.text(s.hi)))); else { CHECK(v.dialogOpen()); v.textField().setText(juce::String(s.hi), false); CHECK(click("Set")); } r.run(20); CHECK(r.sim.seen.size() == 1 && r.proc.menuValue(s) == s.hi); }
       CHECK(r.proc.channelParam->get() == 16); r.proc.setMenu(*cobalt::findSetting("channel"), 0); r.run(20); CHECK(r.proc.channelParam->get() == 1); r.sim.seen.clear(); CHECK(click("synth tuning")); v.textField().setText("900", false); CHECK(click("Set")); r.run(20); CHECK(r.sim.seen.empty()); CHECK(click("Back")); draw(); CHECK(click("filter0")); CHECK(click("filter0")); }
     // sizes: the shape stays the same
+    {   // the window comes back as it was left, also in a saved project
+        CtlProcessor a(false); { std::unique_ptr<juce::AudioProcessorEditor> x(a.createEditor()); x->setSize(1300, 886); } { std::unique_ptr<juce::AudioProcessorEditor> x(a.createEditor()); CHECK(x->getWidth() == 1300); }
+        juce::MemoryBlock mb; a.getStateInformation(mb); CtlProcessor b(false); b.setStateInformation(mb.getData(), int(mb.getSize())); std::unique_ptr<juce::AudioProcessorEditor> x(b.createEditor()); CHECK(x->getWidth() == 1300);
+    }
     for (int wd : { 600, 1668, 3000 }) { ed->setSize(wd, int(std::lround(wd * 1137.0 / 1668))); for (int pg = 0; pg < 6; ++pg) { v.setPage(pg); draw(); } CHECK(v.find("cc_34").x > 0); } juce::Random rnd(5); for (int i = 0; i < 1500; ++i) { const juce::Point<float> q(rnd.nextFloat() * 1668, 125 + rnd.nextFloat() * 1010); if (v.page() == 5) v.setPage(i % 5); if (i % 10 == 0) draw(); v.down(q, 1 + rnd.nextInt(2), rnd.nextInt(4) == 0); v.drag({ q.x + rnd.nextFloat() * 80 - 40, q.y + rnd.nextFloat() * 80 - 40 }, false); v.up(q); if (i % 50 == 0) r.run(5); } r.run(50); CHECK(true);      // wild clicking does no harm
     ed.reset();
 }

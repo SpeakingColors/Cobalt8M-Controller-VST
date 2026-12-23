@@ -111,7 +111,7 @@ public:
     void close()
     {
         const bool was = state.exchange(State::Off) == State::Connected; stopThread(2000);
-        std::unique_ptr<juce::MidiInput> i; { const juce::ScopedLock l(portLock); if (was) releaseNotes(); testOut = nullptr; i = std::move(input); output.reset(); }
+        std::unique_ptr<juce::MidiInput> i; { const juce::ScopedLock l(portLock); if (was) { releaseNotes(); if (goodbye.getRawDataSize() > 3 && greeted.exchange(false)) put(goodbye); } testOut = nullptr; i = std::move(input); output.reset(); }
         if (i) i->stop();
     }
     void openTest(std::function<void(const juce::MidiMessage&)> f) { close(); { const juce::ScopedLock l(portLock); testOut = std::move(f); } name = "COBALT8 (test)"; state = State::Connected; startThread(); }
@@ -122,6 +122,7 @@ public:
     {
         if (n < 1 || n > 3) return; int a, na, b, nb; fifo.prepareToWrite(1, a, na, b, nb); if (na + nb < 1) return; auto& e = events[size_t(na ? a : b)]; e.due = due; e.n = juce::uint8(n); for (int i = 0; i < n; ++i) e.d[i] = d[i]; fifo.finishedWrite(1);
     }
+    juce::MidiMessage goodbye; std::atomic<bool> greeted { false };           // said to the synth before the port closes
     std::atomic<State> state { State::Off }; juce::String name;
 private:
     // Windows numbers the output side of a port ("2- COBALT8"); compare what is left of the name

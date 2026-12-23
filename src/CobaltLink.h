@@ -119,18 +119,34 @@ public:
     int toldCount = 0;                                                     // goes up with every one of them
     std::string firmware; int channel = 0;                                  // 0: not known yet
 
-    void reset() { jobs.clear(); firmware.clear(); channel = 0; told.clear(); ++toldCount; }
+    void reset() { jobs.clear(); firmware.clear(); channel = 0; told.clear(); ++toldCount; taken = false; }
     size_t waiting() const { return jobs.size(); }
     bool answered() const { return heard; }
 
-    // First contact: asks for the firmware version. Fails when nothing answers. (Commands 09 and 0A sent TO the synth would change it,
-    // so they are never sent; the synth uses them to tell its firmware and MIDI channel.)
+    // First contact. "Who is there?" goes to a general address (64), not to the Cobalt's own: a Cobalt8 answers with 01 02, its session
+    // and one more byte. Then it is told that an editor is connected, and before the port closes, that the editor leaves. (Commands 09
+    // and 0A sent TO the synth would change it, so they are never sent; the synth uses them to tell its firmware and MIDI channel.)
+    static Bytes whoIsThere() { return { 0xF0, 0x00, 0x21, 0x07, 0x64, 0x01, 0x01, 0xF7 }; }
+    static Bytes editorHere() { return frame(0x01, { 0x04, 0x00 }); }
+    static Bytes editorLeaves() { return frame(0x01, { 0x04, 0x01 }); }
+    static bool isHere(const Bytes& m) { return m.size() >= 9 && m[5] == 0x01 && m[6] == 0x02; }
+    bool taken = false;                                                     // another editor seems to have the synth
     void hello(Done done)
     {
-        heard = false; Job j; j.out = { frame(0x01, { 0x01 }) }; j.timeout = 700;
-        j.onMsg = [] (const Bytes& m) { return m[5] == 0x09 ? Step::Finished : Step::Ignore; };
-        j.done = [this, done] (bool, const std::string&) { if (done) done(heard, heard ? "" : "no answer"); };
+        heard = false; Job j; j.out = { whoIsThere() }; j.timeout = 700;
+        j.onMsg = [this] (const Bytes& m) { if (! isHere(m)) return Step::Ignore; taken = m[7] != 0 && m[7] != 0x7F; return Step::Finished; };
+        j.done = [this, done] (bool, const std::string&)
+        {
+            if (! heard) { if (done) done(false, "no answer"); return; }
+            Job k; k.out = { editorHere() }; k.timeout = 120; k.done = [done] (bool, const std::string&) { if (done) done(true, ""); }; jobs.push_front(std::move(k));
+        };
         jobs.push_back(std::move(j));
+    }
+    // Only for the report, when nothing answered: a few harmless questions one after the other.
+    void probe(Done done)
+    {
+        const std::vector<Bytes> ask { whoIsThere(), { 0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7 }, editorHere(), frame(0x01, { 0x03 }), frame(0x17, { 0, 0 }) };
+        for (size_t i = 0; i < ask.size(); ++i) { Job j; j.out = { ask[i] }; j.timeout = 900; if (i + 1 == ask.size()) j.done = [done] (bool, const std::string&) { done(true, ""); }; jobs.push_back(std::move(j)); }
     }
     // The sound now playing (the edit buffer), with the slot it came from.
     void readCurrent(Got cb)
@@ -141,7 +157,7 @@ public:
         jobs.push_back(std::move(j));
     }
     // Asks for the synth's own menu settings. What it tells comes in through receive().
-    void readMenu(Done done) { Job j; j.out = { frame(0x01, { 0x04, 0x00 }) }; j.timeout = 600; const int before = toldCount; j.done = [this, before, done] (bool, const std::string&) { if (done) done(toldCount != before, ""); }; jobs.push_back(std::move(j)); }
+    void readMenu(Done done) { Job j; j.out = { editorHere() }; j.timeout = 600; const int before = toldCount; j.done = [this, before, done] (bool, const std::string&) { if (done) done(toldCount != before, ""); }; jobs.push_back(std::move(j)); }
     // Changes one of them. Only ever because the user chose it.
     bool setMenu(const Setting& s, int v)
     {

@@ -13,6 +13,7 @@ Controller for the Modal Cobalt8M, in the style of Modal's own app.
 - [x] Checks against a simulated synth (`tests/`), run in CI; pluginval now really loads the plugin
 - [x] 0.4.0: the synth's own menu settings; sequences read and written in the two parts they really travel in; names for the delay modes and chord inversions; CLAP version
 - [x] 0.4.1: "Check my synth": a read-only test that writes a report
+- [x] 0.4.2: the way of greeting the synth found on a real unit to be wrong is fixed; bigger text; the check also works when nothing answers
 
 ## Next
 - [ ] First test on the real Cobalt8M: read, two-way knobs, store in one spare place, backup, restore. Then set the `hw` column in map/params.csv

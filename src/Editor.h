@@ -167,9 +167,9 @@ private:
     }
 
     //------------------------------------------------------------------------------ drawing pieces
-    static juce::Font font(float fs, bool bold = false) { return juce::Font(juce::FontOptions(fs * 1.12f, bold ? juce::Font::bold : juce::Font::plain)); }
+    static juce::Font font(float fs, bool bold = false) { return juce::Font(juce::FontOptions(fs * 1.28f, bold ? juce::Font::bold : juce::Font::plain)); }
     void box(float x, float y, float w, float h, Colour c, float rad = 0) { gfx->setColour(c); if (rad > 0) gfx->fillRoundedRectangle(x, y, w, h, rad); else gfx->fillRect(x, y, w, h); }
-    void label(const String& s, float x, float y, float w, float fs = 12, Colour c = C::text, Justification j = Justification::centredLeft, bool bold = false) { gfx->setColour(c); gfx->setFont(font(fs, bold)); gfx->drawFittedText(s, Rectangle<float>(x, y, w, fs + 5).toNearestInt(), j, 1, 0.7f); }
+    void label(const String& s, float x, float y, float w, float fs = 12, Colour c = C::text, Justification j = Justification::centredLeft, bool bold = false) { gfx->setColour(c); gfx->setFont(font(fs, bold)); gfx->drawFittedText(s, Rectangle<float>(x, y - 1, w, fs + 7).toNearestInt(), j, 1, 0.7f); }
     Hit& hit(Rectangle<float> r, const String& name, const String& tip = {}) { Hit h; h.r = r; h.name = name; h.tip = tip; hits.push_back(std::move(h)); return hits.back(); }
     void pill(float x, float y, float w, float h, const String& s, bool on, std::function<void()> f, const String& tip = {}, Colour back = C::strip, float fs = 13)
     {
@@ -491,7 +491,7 @@ private:
 class CtlEditor : public juce::AudioProcessorEditor
 {
 public:
-    explicit CtlEditor(CtlProcessor& p) : AudioProcessorEditor(p), view(p), border(this, &constrainer), tips(this, 900)
+    explicit CtlEditor(CtlProcessor& p) : AudioProcessorEditor(p), view(p), proc(p), border(this, &constrainer), tips(this, 900)
     {
         tips.setLookAndFeel(&look); look.setColour(juce::TooltipWindow::backgroundColourId, ctled::C::black); look.setColour(juce::TooltipWindow::textColourId, ctled::C::text); look.setColour(juce::TooltipWindow::outlineColourId, ctled::C::accent);
         addAndMakeVisible(view); addAndMakeVisible(border); border.setBorderThickness(juce::BorderSize<int>(5)); setConstrainer(&constrainer); setResizable(true, false); constrainer.setMinimumWidth(560); constrainer.setMaximumWidth(3600); constrainer.setFixedAspectRatio(double(ctled::kDesignW) / double(ctled::kDesignH));
@@ -500,14 +500,16 @@ public:
             const auto dir = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory); chooser = std::make_unique<juce::FileChooser>(title, name.isEmpty() ? dir : dir.getChildFile(name), "*.syx");
             chooser->launchAsync(save ? juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting : juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [f] (const juce::FileChooser& c) { if (c.getResult() != juce::File()) f(c.getResult()); });
         };
-        reset();
+        int w = p.options.width, most = 0; for (auto& d : juce::Desktop::getInstance().getDisplays().displays) most = juce::jmax(most, d.totalArea.getWidth());
+        if (most > 560) w = juce::jmin(w, most); if (w < 560) reset(); else setSize(w, int(std::lround(ctled::kDesignH * w / ctled::kDesignW)));       // as it was left
+        shown = getWidth();
     }
-    ~CtlEditor() override { tips.setLookAndFeel(nullptr); }
+    ~CtlEditor() override { if (getWidth() != shown) proc.keepWidth(getWidth()); tips.setLookAndFeel(nullptr); }
     void resized() override { view.setBounds(getLocalBounds()); border.setBounds(getLocalBounds()); }
     void paint(juce::Graphics& g) override { g.fillAll(juce::Colours::black); }
     ctled::View view;
 private:
     void reset() { const int w = int(ctled::kDesignW * ctled::kDefaultScale); setSize(w, int(std::lround(ctled::kDesignH * w / ctled::kDesignW))); }
-    juce::ComponentBoundsConstrainer constrainer; juce::ResizableBorderComponent border; juce::LookAndFeel_V4 look; juce::TooltipWindow tips; std::unique_ptr<juce::FileChooser> chooser;
+    CtlProcessor& proc; int shown = 0; juce::ComponentBoundsConstrainer constrainer; juce::ResizableBorderComponent border; juce::LookAndFeel_V4 look; juce::TooltipWindow tips; std::unique_ptr<juce::FileChooser> chooser;
 };
 }
