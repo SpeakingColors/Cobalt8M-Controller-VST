@@ -136,8 +136,8 @@ static void window()
       CHECK(r.proc.channelParam->get() == 16); r.proc.setMenu(*cobalt::findSetting("channel"), 0); r.run(20); CHECK(r.proc.channelParam->get() == 1); r.sim.seen.clear(); CHECK(click("synth tuning")); v.textField().setText("900", false); CHECK(click("Set")); r.run(20); CHECK(r.sim.seen.empty()); CHECK(click("Back")); draw(); CHECK(click("filter0")); CHECK(click("filter0")); }
     // sizes: the shape stays the same
     {   // the window comes back as it was left, also in a saved project
-        CtlProcessor a(false); { std::unique_ptr<juce::AudioProcessorEditor> x(a.createEditor()); x->setSize(1300, 886); } { std::unique_ptr<juce::AudioProcessorEditor> x(a.createEditor()); CHECK(x->getWidth() == 1300); }
-        juce::MemoryBlock mb; a.getStateInformation(mb); CtlProcessor b(false); b.setStateInformation(mb.getData(), int(mb.getSize())); std::unique_ptr<juce::AudioProcessorEditor> x(b.createEditor()); CHECK(x->getWidth() == 1300);
+        CtlProcessor a(false); { std::unique_ptr<juce::AudioProcessorEditor> x(a.createEditor()); x->setSize(1200, 818); } { std::unique_ptr<juce::AudioProcessorEditor> x(a.createEditor()); CHECK(x->getWidth() == 1200); }
+        juce::MemoryBlock mb; a.getStateInformation(mb); CtlProcessor b(false); b.setStateInformation(mb.getData(), int(mb.getSize())); std::unique_ptr<juce::AudioProcessorEditor> x(b.createEditor()); CHECK(x->getWidth() == 1200);
     }
     for (int wd : { 600, 1668, 3000 }) { ed->setSize(wd, int(std::lround(wd * 1137.0 / 1668))); for (int pg = 0; pg < 6; ++pg) { v.setPage(pg); draw(); } CHECK(v.find("cc_34").x > 0); } juce::Random rnd(5); for (int i = 0; i < 1500; ++i) { const juce::Point<float> q(rnd.nextFloat() * 1668, 125 + rnd.nextFloat() * 1010); if (v.page() == 5) v.setPage(i % 5); if (i % 10 == 0) draw(); v.down(q, 1 + rnd.nextInt(2), rnd.nextInt(4) == 0); v.drag({ q.x + rnd.nextFloat() * 80 - 40, q.y + rnd.nextFloat() * 80 - 40 }, false); v.up(q); if (i % 50 == 0) r.run(5); } r.run(50); CHECK(true);      // wild clicking does no harm
     ed.reset();
