@@ -25,6 +25,11 @@ Your Modal Cobalt8M inside your DAW: every knob, both ways, with its whole prese
 ## Download
 Test builds are on the [Releases page](https://github.com/SpeakingColors/Cobalt8M-Controller-VST/releases).
 
+## Install notes
+- **Windows:** the installer is not signed, so SmartScreen may show "Windows protected your PC": click More info, then Run anyway. How to avoid it: [code signing notes](docs/code-signing-policy.md).
+- **macOS:** not signed or notarized by Apple (their program costs money; this project is free). macOS warns the first time; the easy fix is in [macOS install](docs/macos-install.md).
+- **Linux:** Flatpak extension for Flatpak DAWs, or copy the .vst3 to `~/.vst3` (CLAP: `~/.clap`). Details in INSTALL.txt inside the zip.
+
 ## Build
 `sh tests/run.sh` runs the core checks (no JUCE needed). For the plugin, clone JUCE 8 into `third_party/JUCE`, then `cmake -B build && cmake --build build`. `Cobalt8MPluginTest` checks the real window and processor against the simulated synth, `Cobalt8MSnap` makes the pictures.
 

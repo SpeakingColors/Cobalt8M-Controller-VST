@@ -7,6 +7,11 @@ Windows
   (C:\Program Files\Studio 87\Cobalt8M Controller, the folder the installer asks about).
   Windows may show a blue "unknown publisher" screen because the installer is not signed:
   click "More info", then "Run anyway".
+  To avoid that screen: your browser marks downloads as "from the internet" and Windows warns about marked files. Either
+  - right click the downloaded zip, choose Properties, tick Unblock, click OK, and only then extract it, or
+  - download it with the Terminal app instead of the browser, which adds no mark:
+      curl.exe -L -o "$HOME\Downloads\Cobalt8MController.zip" https://github.com/SpeakingColors/Cobalt8M-Controller-VST/releases/download/v0.4.0/Cobalt8MController-v0.4.0.zip
+  Only do this for files from the official release page.
   Remove: Settings > Apps > Cobalt8M Controller > Uninstall.
 
 macOS
