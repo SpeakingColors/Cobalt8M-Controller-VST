@@ -20,7 +20,7 @@ Your Modal Cobalt8M inside your DAW: every knob, both ways, with its whole prese
 - Undo, redo, A and B, Init, a random button that makes playable sounds, envelopes and waves you can drag.
 
 ## Status
-**0.4.0, not yet tried on a real Cobalt8M.** It passes its checks against a make-believe synth on Linux and builds on Linux, Windows and macOS. Make a backup before you store something. Not included: drawing sequencer steps and firmware updates.
+**0.4.1, not yet tried on a real Cobalt8M.** It passes its checks against a make-believe synth on Linux and builds on Linux, Windows and macOS. Make a backup before you store something. Not included: drawing sequencer steps and firmware updates.
 
 ## Download
 Test builds are on the [Releases page](https://github.com/SpeakingColors/Cobalt8M-Controller-VST/releases).

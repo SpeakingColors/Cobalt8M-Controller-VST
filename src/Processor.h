@@ -11,6 +11,7 @@
 #include "CobaltLink.h"
 #include "Library.h"
 #include "SynthPort.h"
+#include "MessageLog.h"
 
 inline ctl::ParseResult loadMap() { return ctl::parseMap(std::string(BinaryData::params_csv, size_t(BinaryData::params_csvSize))); }
 
@@ -42,7 +43,7 @@ public:
         for (size_t b = 0; b < cobalt::kPatchBytes; ++b) byteSlot[b] = cobalt::patchIds()[b] ? findSlot(cobalt::patchIds()[b]) : -1;
         initPatch = buildPatch(); history.push_back(initPatch); ab[0] = ab[1] = initPatch;
         port.onReceive = [this] (const juce::uint8* d, int len) { receiveFromSynth(d, len); };
-        port.collect = [this] (juce::MidiBuffer& m) { collect(m); };
+        port.collect = [this] (juce::MidiBuffer& m) { collect(m); for (const auto x : m) messages.add(true, x.data, x.numBytes); };
         link.onCurrent = [this] (const Preset& p) { if (! busyWriting) applyFromSynth(p, false); };
         link.onName = [this] (int b, int s, const std::string& nm) { if (! busyWriting) setShown(b, s, nm); };
         library.dir = dataDir(); if (autoConnect) { library.load(); loadSetup(); }
@@ -212,6 +213,16 @@ public:
         if (s.id == "channel") { link.channel = seenChannel = v + 1; *channelParam = v + 1; optionsChanged(); }
         say(s.name + ": " + s.text(v) + ".");
     }
+    // Reads a little of everything, changes nothing, and writes what happened to a text file.
+    void checkSynth(std::function<void(juce::File)> done = {})
+    {
+        if (working() || busyWriting) { say("One moment, still busy."); return; }
+        auto r = std::make_shared<juce::StringArray>(); r->add("Cobalt8M Controller check, version " + juce::String(JucePlugin_VersionString)); r->add("System: " + juce::SystemStats::getOperatingSystemName() + ", " + juce::String(wrapperType == wrapperType_Standalone ? "standalone app" : wrapperType == wrapperType_VST3 ? "VST3" : "other") + ", " + juce::PluginHostType().getHostDescription());
+        r->add("Status: " + linkText() + ", port \"" + port.name + "\", firmware " + (firmware().isEmpty() ? juce::String("not read") : firmware()) + ", channel " + juce::String(link.channel)); r->add("Ports: " + portNames().joinIntoString(" | "));
+        if (! direct() || ! isOnline) { r->add("The synth was not connected, so nothing could be read."); finishCheck(r, done); return; }
+        startJob("Checking", 9); checkStep(0, r, juce::Time::getMillisecondCounter(), done);
+    }
+    juce::File reportDir() const { return dataDir().getChildFile("reports"); }
     int menuRevision() const { return link.toldCount; }
     juce::File safetyDir() const { return dataDir().getChildFile("safety"); }
     static juce::String label(int bank, int slot) { return juce::String(bank) + "-" + juce::String(slot).paddedLeft('0', 2); }
@@ -351,6 +362,7 @@ private:
     }
     void receiveFromSynth(const juce::uint8* d, int len)             // MIDI thread
     {
+        if (len > 1) messages.add(false, d, len);        // not the clock ticks
         if (len > 3) { if (d[0] == 0xF0 && len < 65536) { const juce::ScopedLock l(inLock); if (inbox.size() < 4096) inbox.emplace_back(d, d + len); } return; }
         if (len < 2) return; const int kind = d[0] & 0xF0;
         if (kind == 0xC0) { synthMoved = true; return; }
@@ -393,6 +405,24 @@ private:
     }
     void remember() { const auto p = buildPatch(); if (history[historyAt] == p) return; history.resize(historyAt + 1); history.push_back(p); if (history.size() > 100) history.erase(history.begin()); historyAt = history.size() - 1; }
     void got(const Preset& p) { library.put(p); libraryDirty = true; librarySaved = juce::Time::getMillisecondCounter(); }
+    void checkStep(int i, std::shared_ptr<juce::StringArray> r, juce::uint32 since, std::function<void(juce::File)> done)
+    {
+        jobDone = i; if (stopJob || i >= 9) { if (stopJob) r->add("Stopped by the user."); endJob(); finishCheck(r, done); return; }
+        auto next = [this, i, r, done] { checkStep(i + 1, r, juce::Time::getMillisecondCounter(), done); };
+        if (i == 1) { link.readMenu([this, r, next] (bool ok, const std::string&) { r->add(ok ? "Synth settings: it answered" : "Synth settings: nothing came for this question"); for (auto& s : cobalt::synthMenu()) if (s.reported()) { const int v = menuValue(s); r->add("    " + juce::String(s.name).paddedRight(' ', 22) + (v < 0 ? juce::String("not told") : juce::String(s.text(v)))); } next(); }); return; }
+        auto got1 = [this, i, r, since, next] (bool ok, const Preset& p, const std::string& why)
+        {
+            const juce::String what = i == 0 ? juce::String("Sound now playing") : juce::String(cobalt::typeName(p.type)) + " " + label(p.bank, p.slot); const auto ms = juce::String(juce::Time::getMillisecondCounter() - since) + " ms";
+            if (! ok) { r->add(what + ": NOT READ, " + juce::String(why) + " (" + ms + ")"); next(); return; }
+            const auto back = cobalt::readFile(cobalt::fileOf({ p })); r->add(what + ": \"" + juce::String(p.name) + "\", " + juce::String(int(p.data.size())) + " bytes, " + ms + (back.error.empty() && back.presets.size() == 1 && back.presets[0].data == p.data ? ", file check ok" : ", FILE CHECK FAILED")); next();
+        };
+        if (i == 0) link.readCurrent(got1); else if (i == 2) link.readSlot(Type::Patch, 0, 0, got1); else if (i == 3) link.readSlot(Type::Patch, 4, 99, got1); else if (i == 4) link.readSlot(Type::Fx, 0, 0, got1); else link.readSlot(Type::Sequence, 0, i - 5, got1);
+    }
+    void finishCheck(std::shared_ptr<juce::StringArray> r, std::function<void(juce::File)> done)
+    {
+        r->add({}); r->add("Messages (time in ms):"); const auto dir = reportDir(); dir.createDirectory(); const auto f = dir.getChildFile("cobalt-check-" + juce::Time::getCurrentTime().formatted("%Y%m%d-%H%M%S") + ".txt").getNonexistentSibling();
+        const bool ok = f.replaceWithText(r->joinIntoString("\n") + "\n" + messages.text()); say(ok ? "Report written: " + f.getFileName() + "." : "The report could not be saved."); if (ok && done) done(f);
+    }
     void startJob(const juce::String& t, int total) { jobText = t; jobDone = 0; jobTotal = juce::jmax(1, total); stopJob = false; }
     void endJob() { jobTotal = 0; jobDone = 0; jobText.clear(); }
 
@@ -453,7 +483,7 @@ private:
     void saveSetup() { juce::XmlElement x("COBALTSETUP"); writeOptions(x); x.setAttribute("channel", channelParam->get()); dataDir().createDirectory(); x.writeTo(setupFile()); }
     void loadSetup() { if (auto x = juce::parseXML(setupFile())) if (x->hasTagName("COBALTSETUP")) { readOptions(*x); *channelParam = juce::jlimit(1, 16, x->getIntAttribute("channel", 1)); filterBits = options.filters; clockOut = options.clock; soundAgain = options.soundIn.isNotEmpty(); } }
 
-    std::map<std::string, int> menuChosen; ctl::Decoder decoder, fromSynth; ctl::LoopGuard guard; cobalt::Link link;
+    MessageLog messages; std::map<std::string, int> menuChosen; ctl::Decoder decoder, fromSynth; ctl::LoopGuard guard; cobalt::Link link;
     double sampleRate = 48000.0, clockPhase = 0; int blockSize = 512; int64_t clock = 0; bool autoConnect = true;
     juce::AbstractFifo fifo { 256 }; std::array<uint32_t, 256> ring {};
     std::unique_ptr<std::atomic<int>[]> pending, incoming; std::unique_ptr<std::atomic<juce::uint32>[]> movedAt; std::unique_ptr<std::atomic<bool>[]> silent; std::vector<int> byMap; std::array<int, cobalt::kPatchBytes> byteSlot {}; int rotate = 0;

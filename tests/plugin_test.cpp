@@ -76,6 +76,15 @@ static void libraryChecks()
     p.library.at(Type::Patch, 1, 5)->fav = true; p.library.at(Type::Patch, 1, 5)->tags.add("Lead"); p.library.save(); Library again; again.dir = CtlProcessor::dataDir(); again.load(); CHECK(again.knownCount(Type::Patch) == 500 && again.at(Type::Patch, 1, 5)->fav && again.at(Type::Patch, 1, 5)->tags.contains("Lead"));
     CHECK(! Library::read(CtlProcessor::dataDir().getChildFile("favourites.xml")).error.empty()); f.deleteFile();
 }
+static void report()
+{
+    Rig r; CHECK(r.settle()); r.sim.seen.clear(); juce::File f; r.proc.checkSynth([&] (juce::File x) { f = x; }); CHECK(r.settle()); const auto t = f.loadFileAsString();
+    CHECK(f.existsAsFile() && t.contains("firmware 2.1") && t.contains("patch 0-00: \"P0-0\"") && t.contains("sequence 0-03") && t.contains("4120 bytes") && t.contains("FX preset 0-00") && ! t.contains("NOT READ") && ! t.contains("FAILED") && t.contains("f0 00 21 07 19 10 01 03")); CHECK(r.sim.writes == 0);
+    for (auto& m : r.sim.seen) CHECK(m[5] == 0x01 || m[5] == 0x17 || m[5] == 0x1B || m[5] == 0x3E);       // questions only
+    r.sim.half = true; r.proc.checkSynth([&] (juce::File x) { f = x; }); CHECK(r.settle()); CHECK(f.loadFileAsString().contains("NOT READ, only a part of it came")); r.sim.half = false;
+    CtlProcessor p(false); bool made = false; p.checkSynth([&] (juce::File x) { made = x.loadFileAsString().contains("not connected"); }); CHECK(made);
+    CHECK(! t.contains(juce::File::getSpecialLocation(juce::File::userHomeDirectory).getFullPathName() + "/"));
+}
 static void throughDaw()
 {
     CtlProcessor p(false); p.prepareToPlay(48000, 256); auto one = [] (juce::MidiMessage m) { juce::MidiBuffer b; b.addEvent(m, 3); return b; };
@@ -128,6 +137,6 @@ static void window()
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui; CtlProcessor::dataOverride() = juce::File::createTempFile("cobalt-test"); std::setvbuf(stdout, nullptr, _IONBF, 0);
-    for (auto [n, f] : std::initializer_list<std::pair<const char*, void (*)()>> { { "connection", connection }, { "sounds", sounds }, { "library", libraryChecks }, { "through the DAW", throughDaw }, { "timing", timing }, { "states", states }, { "window", window } }) { const int b = fails; f(); std::printf("%s: %s\n", n, fails == b ? "ok" : "FAILED"); }
+    for (auto [n, f] : std::initializer_list<std::pair<const char*, void (*)()>> { { "connection", connection }, { "sounds", sounds }, { "library", libraryChecks }, { "report", report }, { "through the DAW", throughDaw }, { "timing", timing }, { "states", states }, { "window", window } }) { const int b = fails; f(); std::printf("%s: %s\n", n, fails == b ? "ok" : "FAILED"); }
     CtlProcessor::dataOverride().deleteRecursively(); if (fails) std::printf("%d of %d plugin checks failed\n", fails, checks); else std::printf("all %d plugin checks passed\n", checks); return fails ? 1 : 0;
 }

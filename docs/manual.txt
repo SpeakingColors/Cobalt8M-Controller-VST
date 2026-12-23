@@ -49,6 +49,7 @@ Cobalt8M Controller puts your Modal Cobalt8M inside your DAW. Every part of a pa
 - "Port open, no answer": check that the right port is chosen in Settings.
 - "Not found": check the cable and that the synth is on.
 - No DAW port wanted? Choose "Through the DAW" as MIDI port. Then only knobs, notes and preset numbers work, and the DAW must send the track's MIDI to the synth.
+- Anything else: Settings, "Check my synth" reads a little of everything, changes nothing, and writes a text file with what happened. The file stays on your computer until you send it to someone.
 - A note hangs: "All notes off" on the Keyboard page.
 
 # The settings of the synth itself
