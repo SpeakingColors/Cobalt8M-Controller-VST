@@ -1,23 +1,58 @@
 # Intro
-Cobalt8M Controller sends and receives the MIDI messages (CC and NRPN) of the Modal Cobalt8M, so you can control the synth from your DAW, automate it, and see its settings change in the plugin. It is an early build. The window is the design from docs/mockups, drawn natively: six pages (Preset Manager, Modulation, FX, Sequencer, Keyboard, Settings) with the same layout, knobs and wood sides.
+Cobalt8M Controller puts your Modal Cobalt8M inside your DAW. Every part of a patch has its knob, list or drawing here, and changes go both ways: turn something here and the synth follows, turn something on the synth and the window follows. It also reads, names, stores, copies and backs up what is in the synth's memory.
 
 # Quick start
-- On the Modal Cobalt8M, turn on MIDI CC receive and transmit (and NRPN where the device has the option).
-- Insert the plugin on a MIDI track whose output goes to the Modal Cobalt8M, and send the track's MIDI to the device. Set the plugin's MIDI channel to the one the device listens on.
-- Turn a knob in the window (drag up or down; hold Shift for fine steps; double click resets it; the mouse wheel steps it): the matching CC is sent to the device. Turn a knob on the device: the knob moves in the plugin.
-- Click a preset in the Preset Manager: the plugin sends a bank change (the Bank button you picked, 0 to 4) then a program change, as the manual describes. The list shows the presets 030 to 079 of the design; scrolling to other presets is not built yet.
-- The piano on the Keyboard page plays notes on the device (MIDI channel as set in the plugin).
-- Tabs switch the page; the window changes height to fit the page and keeps its shape. Double click a wood side to return to 100%. The (i) button has the info bubbles switch.
-- Every control with a documented CC is an automatable parameter in your DAW (104 of them).
+- Connect the Cobalt8M with its USB cable and turn it on. Close other programs that use it (on Windows only one program can use a MIDI port).
+- Put Cobalt8M Controller on an instrument track. The plugin finds the synth by itself: the light at the top turns green and the sound now in the synth appears.
+- Play notes on the track, or click the keys on the Keyboard page.
+- On the Preset Manager page click "Read names from the synth" once. Reading changes nothing. The names stay on this computer for next time.
+- Before you store anything for the first time: "Backup everything to a file".
+
+# Hearing the synth on the track
+- The Cobalt8M sends its sound through its audio outputs, not over USB. If those outputs go into your audio interface, open Settings and choose that input under "Where the synth is plugged in". The sound then arrives on the track, and track effects, faders and recording work on it.
+- Leave it off if you listen on a mixer or use your DAW's own external instrument.
+- The driver must allow the DAW and the plugin at the same time: PipeWire and JACK on Linux, Core Audio on macOS and the shared mode on Windows do.
+
+# Knobs, lists and drawings
+- Drag up or down. Shift gives fine steps, the wheel goes one step at a time, a double click returns to the default, a right click lets you type a value.
+- Lists open with a click. The wheel goes to the next entry.
+- The drawings are handles too: the points of the three envelopes, the filter curve, both oscillator waves and the three LFO waves. They are sketches to show what is going on, not measurements.
+- The two knobs of each oscillator change their names with the algorithm, and the six knobs of each effect with the effect.
+- Undo and redo work on the whole sound (the arrows, or Ctrl+Z and Ctrl+Y). A and B hold two versions; right click one of them to copy it to the other.
+- Every control can be automated in the DAW.
+
+# Presets
+- Click a name to load it. "-" and "+" at the top go one back or forward.
+- Right click a name: store the current sound there, rename it, empty it, save it to a file, make it a favourite, give it tags.
+- Drag a name onto another one to copy it there (Replace) or to let them change places (Swap).
+- Search looks at names and tags in all banks.
+- "Open or restore a file" plays a file with one sound. A file with more presets asks first and then writes them to the places in the file.
+- "Compare with a file" gives every preset that is not the same as in the file a yellow edge.
+
+# Safety
+- Nothing in the synth's memory is replaced without a question. Before it is, the old preset is read and saved as a .syx file in the safety folder (Settings shows where). If that copy cannot be made, nothing is written.
+- Everything that was stored is read back and compared. If it is not the same, the plugin says so.
+- Stop ends a long job after the preset it is busy with.
+
+# Effects
+- Choose an effect for each of the three slots from the list, or click FX1, FX2 or FX3 in the chain and then a name below it.
+- The green switch turns an effect off and keeps its settings. Swap lets two neighbours change places.
+- The synth allows each effect once, and one effect marked with a plus, which needs two slots. The plugin says so when a choice is not possible.
+
+# Projects
+- A project keeps the whole sound. When it opens, that sound is sent to the synth and played. Nothing is stored in the synth. Settings can turn this off.
+- The MIDI port, the sound input and the filters are remembered for new projects too.
+- Projects made with version 0.2.0 open with their settings. Automation of list controls (algorithm, filter type and so on) that was recorded with 0.2.0 needs a look: those lists now have their real length.
+
+# If something does not work
+- "Port is in use": close MODALapp and other programs that use the synth, then click Status in Settings.
+- "Port open, no answer": check that the right port is chosen in Settings.
+- "Not found": check the cable and that the synth is on.
+- No DAW port wanted? Choose "Through the DAW" as MIDI port. Then only knobs, notes and preset numbers work, and the DAW must send the track's MIDI to the synth.
+- A note hangs: "All notes off" on the Keyboard page.
 
 # Honest status
-- The map has 104 entries (CC chart). It was written from the maker's documentation, nothing was invented.
-- None of the 104 controls has been tested on the real device. Every control is marked "not tested on hardware yet" in the list. A range that the documentation does not print is assumed to be 0 to 127 and is marked that way.
-- No SysEx and no patch librarian yet. Nothing is sent that is not in the map.
-- Incoming MIDI is passed on to the output (pass-through is on). Mapped CCs also move the knobs. The loop guard drops a message that is identical to one the plugin sent in the last 30 ms, which is how an echo from the synth's USB soft thru looks. At most 16 values are sent per audio block so the device is not flooded.
-- Controls without a documented MIDI control (for example the FX knobs, the modulation matrix sources and destinations, the sequencer grid, the filter type list, Width and Vintage) are drawn as in the design and keep their state in your project, but send nothing to the device. Their info bubble says so. They need MIDI captures or SysEx documentation first.
-- The envelope drawings follow the four envelope knobs. The filter curve, waveforms and LFO shapes are drawings from the design and do not follow the knobs yet.
-
-# Window
-- Resize by dragging any edge or corner; the shape stays the same. Hover a control for about a second for its address (CC or NRPN number) and whether it was tested on the device.
-- Free and open source (AGPL-3.0-or-later).
+- This version was tested against a make-believe Cobalt8M in software, never yet on the real one. The messages were worked out from how the official editor talks to the synth and from the CC chart in the manual. Make a backup before you store.
+- Not in this version: drawing sequencer steps (sequences can be loaded, linked, renamed, copied and backed up), the synth's own menu settings and firmware updates. Use MODALapp for those.
+- Three values are shown as the synth's plain numbers because their real unit is not known: cutoff, LFO rate and delay time.
+- Free and open source (AGPL-3.0-or-later). It collects nothing and never goes online.

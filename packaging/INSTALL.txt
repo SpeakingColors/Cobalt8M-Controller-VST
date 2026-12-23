@@ -26,7 +26,11 @@ Linux, DAW installed natively
   Remove: delete the "Cobalt8M Controller.vst3" folder from ~/.vst3.
 
 
-Settings: this plugin has no preset files. Its values are saved inside your DAW project.
+Your data (names read from the synth, favourites, safety copies, setup) is kept in:
+  Windows  %APPDATA%\Studio 87\Cobalt8M Controller
+  macOS    ~/Library/Application Support/Studio 87/Cobalt8M Controller
+  Linux    ~/.config/Studio 87/Cobalt8M Controller   (inside ~/.var/app/<DAW id>/ for a Flatpak DAW)
+Removing the plugin keeps it unless you choose otherwise.
 Manual: Cobalt8MController-manual.pdf (what every control does, and the honest status of the MIDI map).
 Checksums: SHA256SUMS.
 Licence: AGPL-3.0-or-later (see LICENSE). Free to use, copy and change.

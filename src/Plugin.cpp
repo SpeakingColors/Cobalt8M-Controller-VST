@@ -1,4 +1,4 @@
-// Cobalt8M Controller (Studio 87): plugin entry. The processor lives in Processor.h, the editor (the six mockup pages) in Editor.h.
+// Cobalt8M Controller (Studio 87): plugin entry. The processor lives in Processor.h, the window in Editor.h.
 #include "Processor.h"
 #include "Editor.h"
 

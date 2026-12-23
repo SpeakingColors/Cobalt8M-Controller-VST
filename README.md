@@ -4,28 +4,28 @@
 
 <img src="assets/icon.svg" width="96" align="right" alt="icon">
 
-Controller plugin for the Modal Cobalt8M.
+Your Modal Cobalt8M inside your DAW: every knob, both ways, with its whole preset memory.
 
-<p align="center"><img src="docs/screenshot.png" alt="Cobalt8M Controller editor" width="900"><br><sub>The real editor, drawn offscreen from the compiled plugin (Modulation page).</sub></p>
+<p align="center"><img src="docs/screenshot.png" alt="Cobalt8M Controller window" width="900"><br><sub>The real plugin window. The preset names are made up.</sub></p>
 
 **Manual:** [PDF, opens in the browser](https://github.com/SpeakingColors/Cobalt8M-Controller-VST/blob/main/docs/Cobalt8M-Controller-VST-manual.pdf)
 
-## Status
-**Early build v0.1 (pre-release on the Releases page).** A MIDI controller plugin (VST3 and standalone) that sends and receives the CC messages listed in [map/params.csv](map/params.csv).
+## What it does
+- **The whole patch**: 147 automatable controls with their real names and units: 40 algorithms, 31 filters, three envelopes, three LFOs, eight mod slots, 26 effects with the right knob names, arp, chord, voice modes.
+- **Both ways**: turn a knob here or on the synth, the other side follows. The plugin opens the synth's MIDI port itself, so it works the same in every DAW.
+- **Presets**: read, search, tag, load, store, rename, copy, swap and empty the 500 patches; the same for sequences and FX presets. Backup and restore everything as .syx.
+- **Safe**: the old preset is saved to a file before anything is replaced, and what was stored is read back.
+- **On the track**: choose the interface input your synth is plugged into and its sound arrives on the track.
+- Undo, redo, A and B, Init, a random button that makes playable sounds, envelopes and waves you can drag.
 
-- 104 parameters, taken from the Modal COBALT8M manual v2 CC chart (compared with the chart on 2026-11-20). Untested on hardware.
-- **None are tested on the real device yet.** The map only holds what the source above lists; ranges the manual does not print are assumed to be 0 to 127 and are marked that way in the plugin.
-- No SysEx and no patch librarian yet.
-- Not tested in a DAW yet. Builds in CI on Linux, Windows and macOS; the editor was rendered and click-tested offscreen on Linux only.
+## Status
+**0.3.0, not yet tried on a real Cobalt8M.** It passes its checks against a make-believe synth on Linux and builds on Linux, Windows and macOS. Make a backup before you store something. Not included: drawing sequencer steps, the synth's own menu settings and firmware updates.
 
 ## Download
-Early builds are on the [Releases page](https://github.com/SpeakingColors/Cobalt8M-Controller-VST/releases).
+Test builds are on the [Releases page](https://github.com/SpeakingColors/Cobalt8M-Controller-VST/releases).
 
-The window is the approved design (docs/mockups) drawn natively: Preset Manager, Modulation, FX, Sequencer, Keyboard and Settings pages. Controls that have a documented CC send it; the rest are drawn as in the design but send nothing yet (their info bubble says so, see the roadmap).
-
-How it behaves: every mapped entry is an automatable parameter. Moving it sends MIDI to the device, and incoming CC from the device moves it. Incoming CC moves a parameter only when it arrives on the selected MIDI channel. Incoming MIDI is passed on, and a loop guard drops a message identical to one just sent (a synth echoing over USB soft thru). Clicking a preset sends a bank change then a program change; the piano plays notes. At most 16 parameters are sent per audio block so the device is not flooded. Turn on CC receive and transmit on the device.
-
-Build: `sh tests/run.sh` runs the pure C++ tests (no JUCE needed). `python3 tools/port_mockups.py` regenerates `src/PageData.h` from the mockups. The plugin needs JUCE 8: clone it into `third_party/JUCE`, then `cmake -B build && cmake --build build`. Changing a parameter means editing `map/params.csv` only.
+## Build
+`sh tests/run.sh` runs the core checks (no JUCE needed). For the plugin, clone JUCE 8 into `third_party/JUCE`, then `cmake -B build && cmake --build build`. `Cobalt8MPluginTest` checks the real window and processor against the simulated synth, `Cobalt8MSnap` makes the pictures.
 
 <p align="center">
   <a href="https://ko-fi.com/studio87"><img src="https://img.shields.io/badge/Support_Studio_87-on_Ko--fi-FF5E5B?style=for-the-badge&logo=kofi&logoColor=white" alt="Support Studio 87 on Ko-fi"></a>
@@ -39,6 +39,6 @@ Build: `sh tests/run.sh` runs the pure C++ tests (no JUCE needed). `python3 tool
 - [MIDI CC chart](docs/MIDI-IMPLEMENTATION.md)
 
 ## License
-AGPL-3.0-or-later, see [LICENSE](LICENSE).
+AGPL-3.0-or-later, see [LICENSE](LICENSE). The cat head logo is not part of it, see [LOGO.txt](LOGO.txt).
 
 Not affiliated with or endorsed by any hardware maker named here. All trademarks belong to their owners.

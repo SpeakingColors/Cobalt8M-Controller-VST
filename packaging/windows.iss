@@ -1,6 +1,6 @@
 ; Windows installer + uninstaller (Inno Setup). Called as: ISCC /DName=Cobalt8MController "/DProduct=Cobalt8M Controller" /DVersion=0.1.0 packaging/windows.iss
 ; Files are staged in ..\stage by the release workflow.
-; The uninstaller removes everything it installed. Your saved presets (%APPDATA%\Studio 87\Cobalt8MController) are kept
+; The uninstaller removes everything it installed. Your library, safety copies and setup (%APPDATA%\Studio 87\Cobalt8M Controller) are kept
 ; unless you answer Yes when it asks. A silent uninstall (/SILENT, /VERYSILENT) always keeps them.
 [Setup]
 AppName={#Product}
@@ -45,10 +45,10 @@ var
   presets, vendor: String;
 begin
   if CurUninstallStep <> usPostUninstall then exit;
-  presets := ExpandConstant('{userappdata}\Studio 87\{#Name}');
+  presets := ExpandConstant('{userappdata}\Studio 87\{#Product}');
   vendor := ExpandConstant('{userappdata}\Studio 87');
   if DirExists(presets) and (not UninstallSilent) then
-    if MsgBox('Also delete your saved {#Product} presets?' + #13#10 + #13#10 + presets + #13#10 + #13#10 +
+    if MsgBox('Also delete your {#Product} data (preset library, safety copies, setup)?' + #13#10 + #13#10 + presets + #13#10 + #13#10 +
               'Choose No to keep them (recommended if you plan to reinstall).', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
       begin
         DelTree(presets, True, True, True);

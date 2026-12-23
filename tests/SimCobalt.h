@@ -1,0 +1,29 @@
+// A make-believe Cobalt8 for the tests: memory, edit buffer and answers as described in src/CobaltLink.h. It is not the real unit.
+#pragma once
+#include <deque>
+#include <map>
+#include "../src/CobaltLink.h"
+struct SimCobalt
+{
+    using Bytes = cobalt::Bytes; using Preset = cobalt::Preset; using Type = cobalt::Type;
+    std::map<int, Preset> mem[3]; Preset edit[3]; std::deque<Bytes> out; std::vector<Bytes> seen;
+    bool dead = false, noAck = false, nameFirst = false, dropStore = false, corrupt = false, noName = false; int writes = 0;
+    SimCobalt()
+    {
+        for (int t = 0; t < 3; ++t) for (int b = 0; b < cobalt::kBanks; ++b) for (int s = 0; s < cobalt::kSlots; ++s)
+        { Preset p; p.type = Type(t); p.bank = b; p.slot = s; p.name = "P" + std::to_string(b) + "-" + std::to_string(s); p.data.assign(size_t(t == 0 ? 128 : t == 1 ? 600 : 30), uint8_t((b * 7 + s) & 127)); mem[t][b * 100 + s] = p; }
+        for (int t = 0; t < 3; ++t) edit[t] = mem[t][0];
+    }
+    static Type typeOf(uint8_t c, int which) { for (Type t : { Type::Patch, Type::Sequence, Type::Fx }) { const auto k = cobalt::cmdFor(t); if ((which == 0 ? k.request : which == 1 ? k.data : k.store) == c) return t; } return Type(9); }
+    void answer(const Preset& p) { auto d = p.message(), n = p.nameMessage(); if (corrupt && d.size() > 20) d[20] ^= 1; if (nameFirst && ! noName) out.push_back(n); out.push_back(d); if (! nameFirst && ! noName) out.push_back(n); }
+    void in(const Bytes& m)
+    {
+        seen.push_back(m); if (dead || ! cobalt::isCobalt(m)) return; const uint8_t c = m[5];
+        if (c == 0x01 && m[6] == 1) { out.push_back(cobalt::frame(0x09, { 2, 1 })); return; }
+        if (c == 0x01 && m[6] == 3) { answer(edit[0]); return; }
+        if (typeOf(c, 0) != Type(9)) { const auto t = typeOf(c, 0); const int k = m[6] * 100 + m[7]; if (mem[int(t)].count(k)) answer(mem[int(t)][k]); return; }
+        if (c == 0x15) { ++writes; auto& p = mem[m[6]][m[7] * 100 + m[8]]; p.name = std::string(m.begin() + 9, m.end() - 1); return; }
+        if (typeOf(c, 2) != Type(9) && m[6] == 1) { ++writes; const auto t = typeOf(c, 2); if (! dropStore) { Preset p = edit[int(t)]; p.bank = m[7]; p.slot = m[8]; p.name = std::string(m.begin() + 9, m.end() - 1); mem[int(t)][p.bank * 100 + p.slot] = p; } if (! noAck) out.push_back(cobalt::frame(c, { 2 })); return; }
+        if (typeOf(c, 1) != Type(9)) { const auto t = typeOf(c, 1); edit[int(t)].data.assign(m.begin() + 8, m.end() - 1); return; }
+    }
+};

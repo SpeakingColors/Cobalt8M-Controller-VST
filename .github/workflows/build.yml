@@ -29,17 +29,17 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build g++ pkg-config libasound2-dev libx11-dev libxinerama-dev libxext-dev \
-            libxrandr-dev libxcursor-dev libfreetype-dev libfontconfig1-dev libgl-dev xvfb
+            libxrandr-dev libxcursor-dev libfreetype-dev libfontconfig1-dev libgl-dev libjack-jackd2-dev xvfb
       - run: git clone --depth 1 --branch 8.0.16-security https://github.com/juce-framework/JUCE.git third_party/JUCE
       - shell: bash
         run: |
           set -o pipefail
           (cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --config Release --parallel 4) 2>&1 | tee build.log
-      - name: Editor self test (Linux, offscreen)
+      - name: Plugin and window test against a simulated synth (Linux, offscreen)
         if: runner.os == 'Linux'
         run: |
-          cmake --build build --target Cobalt8MSnap --parallel 4
-          xvfb-run -a build/Cobalt8MSnap_artefacts/Release/Cobalt8MSnap --selftest
+          cmake --build build --target Cobalt8MPluginTest --parallel 4
+          xvfb-run -a build/Cobalt8MPluginTest_artefacts/Release/Cobalt8MPluginTest
       - if: failure()
         shell: bash
         run: grep -E "error|Error" build.log | head -15 | while IFS= read -r l; do echo "::error::${l:0:400}"; done

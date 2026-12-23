@@ -8,3 +8,5 @@ Interactive HTML mockups of Cobalt8M controller. Open any file in a browser, kee
 - [CobaltSeq](mockups/CobaltSeq.dc.html)
 - [CobaltKeys](mockups/CobaltKeys.dc.html)
 - [CobaltSettings](mockups/CobaltSettings.dc.html)
+
+The plugin window is drawn natively in `src/Editor.h` with the same layout and colours. Things the design showed and the synth does not offer over MIDI (Play, Tap, step grid, menu settings, firmware update) are left out of the plugin until they work.

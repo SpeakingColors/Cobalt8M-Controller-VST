@@ -13,7 +13,7 @@ int main(int argc, char** argv)
     m = cc(16, 1, 300); CHECK(m.status == 0xBF && m.d2 == 127);
     m = cc(0, 1, -5); CHECK(m.status == 0xB0 && m.d2 == 0);
     // NRPN encoding
-    auto n = nrpn(3, 0, 14, 9); CHECK(n.size() == 3 && n[0].d1 == 99 && n[0].d2 == 0 && n[1].d1 == 98 && n[1].d2 == 14 && n[2].d1 == 6 && n[2].d2 == 9 && n[0].status == 0xB2);
+    auto n = nrpn(3, 0x22, 1, 4, 9); CHECK(n.size() == 4 && n[0].d1 == 99 && n[0].d2 == 0x22 && n[1].d1 == 98 && n[1].d2 == 1 && n[2].d1 == 38 && n[2].d2 == 9 && n[3].d1 == 6 && n[3].d2 == 4 && n[0].status == 0xB2);
     // parsing
     const char* csv = "id,group,name,kind,a,b,min,max,def,range_src,hw\n"
         "cc_5,Voice,Glide Time,cc,5,0,0,127,0,manual,0\n"
@@ -22,7 +22,7 @@ int main(int argc, char** argv)
     auto r = parseMap(csv); CHECK(r.errors.empty()); CHECK(r.params.size() == 3);
     CHECK(r.params[1].kind == Kind::NRPN && r.params[1].maxV == 4);
     CHECK(encode(r.params[2], 1, 5).empty());                 // pairs are not sent
-    CHECK(encode(r.params[1], 1, 99).back().d2 == 4);         // clamped to the range
+    CHECK(encode(r.params[1], 1, 99)[2].d2 == 4);             // clamped to the range
     // bad input is rejected, not crashed on
     CHECK(!parseMap("a,b\nx").errors.empty());
     CHECK(!parseMap("cc_1,g,n,cc,200,0,0,127,0,manual,0\n").errors.empty());
@@ -32,9 +32,10 @@ int main(int argc, char** argv)
     // decoding
     Decoder d(r.params);
     auto e = d.feedCC(5, 64); CHECK(e && e->paramIndex == 0 && e->value == 64);
-    CHECK(!d.feedCC(99, 0)); CHECK(!d.feedCC(98, 2)); e = d.feedCC(6, 2); CHECK(e && e->paramIndex == 1 && e->value == 2);
-    { auto e2 = d.feedCC(6, 1); CHECK(e2 && e2->paramIndex == 1 && e2->value == 1); }   // standard: a second data entry hits the same NRPN
-    { Decoder fresh(r.params); CHECK(!fresh.feedCC(6, 1)); }                            // data entry with no NRPN selected is ignored
+    CHECK(!d.feedCC(99, 0)); CHECK(!d.feedCC(98, 2)); CHECK(!d.feedCC(6, 0)); e = d.feedCC(38, 2); CHECK(e && e->paramIndex == 1 && e->value == 2);   // part first
+    CHECK(!d.feedCC(38, 1)); e = d.feedCC(6, 0); CHECK(e && e->paramIndex == 1 && e->value == 1);                                                     // value first, same address again
+    CHECK(!d.feedCC(38, 1)); CHECK(!d.feedCC(6, 5));                                    // a part this map does not have
+    { Decoder fresh(r.params); CHECK(!fresh.feedCC(6, 1)); CHECK(!fresh.feedCC(38, 1)); }   // no address selected: ignored
     CHECK(!d.feedCC(77, 1));                                  // unknown CC
     // round trip
     for (const auto& p : r.params) if (p.kind != Kind::Pair)

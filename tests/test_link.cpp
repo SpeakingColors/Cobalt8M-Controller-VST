@@ -1,0 +1,76 @@
+// Value names, patch layout, files and the conversation with a make-believe Cobalt8. No JUCE, no hardware.
+#include <cstdio>
+#include <fstream>
+#include <set>
+#include <sstream>
+#include "../src/MidiCore.h"
+#include "SimCobalt.h"
+using namespace cobalt;
+static int fails = 0, checks = 0;
+#define CHECK(c) do { ++checks; if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++fails; } } while (0)
+struct Rig { SimCobalt sim; Link link { [this] (const Bytes& b) { sim.in(b); } }; uint64_t t = 1000;
+    void run(int ms) { for (int i = 0; i < ms; i += 5) { t += 5; link.tick(t); while (! sim.out.empty()) { auto m = sim.out.front(); sim.out.pop_front(); link.receive(m, t); } } } };
+int main(int argc, char** argv)
+{
+    // the map of this repo: every patch byte belongs to a real control, once
+    std::ifstream f(argc > 1 ? argv[1] : "map/params.csv"); std::stringstream ss; ss << f.rdbuf(); const auto map = ctl::parseMap(ss.str()); CHECK(map.errors.empty() && map.params.size() == 147);
+    std::set<std::string> ids; for (auto& p : map.params) ids.insert(p.id); int named = 0; std::set<std::string> used;
+    for (auto* id : patchIds()) if (id) { ++named; CHECK(ids.count(id) == 1); CHECK(used.insert(id).second); } CHECK(named == 124);
+    // names
+    CHECK(algorithms().size() == 40 && fxTypes().size() == 27 && fxMenu().size() == 27 && choices("cc_42")->size() == 31 && choices("cc_108")->size() == 56 && choices("cc_100")->size() == 13);
+    for (auto& p : map.params)
+    {
+        if (auto* c = choices(p.id)) { std::set<int> v; for (auto& e : *c) { CHECK(v.insert(e.value).second); CHECK(e.value >= p.minV && e.value <= p.maxV); CHECK(text(p.id, e.value) == e.name); int back = -1; CHECK(parse(p.id, e.name, back) && back == e.value); } }
+        for (int v = p.minV; v <= p.maxV; ++v) CHECK(! text(p.id, v).empty());
+    }
+    CHECK(text("cc_14", 63) == "0" && text("cc_14", 0) == "-24" && text("cc_14", 127) == "+24"); for (int s = -24; s <= 24; ++s) CHECK(semitoneOf(tuneValue(s)) == s);
+    for (int v = 1; v < 128; ++v) CHECK(semitoneOf(v) >= semitoneOf(v - 1));
+    CHECK(centsOf(63) == 0 && centsOf(0) == -100 && centsOf(126) == 100); for (int c = -100; c <= 100; ++c) CHECK(std::abs(centsOf(fineValue(c)) - c) <= 1);
+    CHECK(text("cc_9", 20) == "Poly" && text("cc_52", 5) == "LFO 1+3" && text("cc_88", 63) == "0" && text("cc_88", 0) == "-63" && text("cc_100", 127) == "-" && text("cc_40", 126) == "-2" && text("cc_53", 64) == "50%");
+    int v = 0; CHECK(parse("cc_14", "+12", v) && semitoneOf(v) == 12); CHECK(parse("cc_88", "-10", v) && v == 53); CHECK(! parse("cc_88", "abc", v) && ! parse("cc_88", "", v) && ! parse("cc_88", "1e99", v) && ! parse("cc_88", "nan", v)); CHECK(parse("cc_53", "50%", v) && text("cc_53", v) == "50%"); for (const char* id : { "cc_39", "cc_52", "nr_182" }) for (int k = 0; k <= (std::string(id) == "cc_52" ? 7 : 99); ++k) CHECK(parse(id, text(id, k), v) && v == k);
+    // effect rules
+    CHECK(fxProblem(0, 11, { 1, 2, 3 }).empty()); CHECK(! fxProblem(0, 2, { 1, 2, 3 }).empty()); CHECK(! fxProblem(0, 14, { 1, 2, 3 }).empty()); CHECK(fxProblem(0, 14, { 1, 0, 3 }).empty()); CHECK(! fxProblem(1, 20, { 14, 0, 0 }).empty()); CHECK(fxProblem(0, 0, { 14, 0, 3 }).empty());
+    // frames
+    CHECK(frame(0x17, { 1, 2 }) == Bytes({ 0xF0, 0, 0x21, 7, 0x19, 0x17, 1, 2, 0xF7 })); CHECK(! isCobalt({ 0xF0, 0, 0x21, 7, 0x18, 0x17, 1, 0xF7 })); CHECK(! isCobalt({ 0xF0, 0, 0x21, 7, 0x19, 0x90, 1, 0xF7 })); CHECK(! isCobalt({}));
+    CHECK(cleanName("  A\nB\xC3\xA9 ") == "AB" && cleanName(std::string(50, 'x')).size() == kMaxName);
+    {   // reading, both orders of data and name
+        for (bool nf : { false, true }) { Rig r; r.sim.nameFirst = nf; bool ok = false; Preset got; r.link.hello([&] (bool o, const std::string&) { ok = o; }); r.run(100); CHECK(ok && r.link.firmware == "2.1");
+            r.link.readSlot(Type::Patch, 2, 31, [&] (bool o, const Preset& p, const std::string&) { ok = o; got = p; }); ok = false; r.run(100); CHECK(ok && got.name == "P2-31" && got.bank == 2 && got.slot == 31 && got.data.size() == 128);
+            r.sim.edit[0] = r.sim.mem[0][456]; ok = false; r.link.readCurrent([&] (bool o, const Preset& p, const std::string&) { ok = o; got = p; }); r.run(100); CHECK(ok && got.bank == 4 && got.slot == 56 && got.name == "P4-56"); }
+    }
+    {   // a synth that never says the name still gives the sound
+        Rig r; r.sim.noName = true; bool ok = false; Preset got; r.link.readSlot(Type::Patch, 0, 5, [&] (bool o, const Preset& p, const std::string&) { ok = o; got = p; }); r.run(3000); CHECK(ok && got.name.empty() && got.data.size() == 128); }
+    {   // nobody there
+        Rig r; r.sim.dead = true; bool called = false, ok = true; r.link.hello([&] (bool o, const std::string&) { called = true; ok = o; }); r.run(2000); CHECK(called && ! ok); CHECK(r.link.waiting() == 0); }
+    {   // only reading commands go out while reading everything, and never the ones that change settings
+        Rig r; std::vector<std::pair<int, int>> all; for (int b = 0; b < 5; ++b) for (int s = 0; s < 100; ++s) all.push_back({ b, s }); std::vector<Preset> got; bool ok = false; int last = 0;
+        r.link.readRange(Type::Patch, all, [&] (int d, int) { last = d; return true; }, [&] (bool o, std::vector<Preset> v2, const std::string&) { ok = o; got = v2; }); r.run(20000); CHECK(ok && got.size() == 500 && last == 500 && r.sim.writes == 0);
+        for (auto& m : r.sim.seen) CHECK(m[5] == 0x17);
+        const auto file = fileOf(got); const auto back = readFile(file); CHECK(back.error.empty() && back.presets.size() == 500 && back.presets[333].name == "P3-33" && back.presets[333].data == got[333].data);
+        for (size_t cut = 1; cut < 400; cut += 7) { Bytes b(file.begin(), file.begin() + long(cut)); const auto x = readFile(b); CHECK(x.presets.empty() == ! x.error.empty()); }
+        Bytes bad = file; bad[5] = 0x44; bad[4] = 0x18; CHECK(! readFile(bad).error.empty()); CHECK(! readFile({ 1, 2, 3 }).error.empty()); CHECK(! readFile({}).error.empty());
+    }
+    {   // stop half way
+        Rig r; std::vector<std::pair<int, int>> all; for (int s = 0; s < 100; ++s) all.push_back({ 0, s }); bool ok = true; size_t n = 0; r.link.readRange(Type::Patch, all, [] (int d, int) { return d < 10; }, [&] (bool o, std::vector<Preset> v2, const std::string&) { ok = o; n = v2.size(); }); r.run(3000); CHECK(! ok && n == 10); }
+    for (bool noAck : { false, true })
+    {   // store, rename, write
+        Rig r; r.sim.noAck = noAck; bool ok = false; std::string why; auto done = [&] (bool o, const std::string& w) { ok = o; why = w; };
+        Patch p {}; p[24] = 99; r.link.sendPatch(p); r.link.store(Type::Patch, 3, 7, "My Sound", patchData(p), done); r.run(4000); CHECK(ok && r.sim.mem[0][307].name == "My Sound" && r.sim.mem[0][307].data[24] == 99);
+        ok = false; r.link.rename(Type::Patch, 3, 7, "Other", done); r.run(1000); CHECK(ok && r.sim.mem[0][307].name == "Other" && r.sim.mem[0][307].data[24] == 99);
+        ok = false; auto q = r.sim.mem[2][123]; q.name = "FX x"; r.link.write(q, 4, 99, done); r.run(4000); CHECK(ok && r.sim.mem[2][499].name == "FX x" && r.sim.mem[2][499].data == q.data);
+        ok = false; auto sq = r.sim.mem[1][5]; r.link.write(sq, 0, 50, done); r.run(4000); CHECK(ok && r.sim.mem[1][50].data == sq.data);
+    }
+    {   // what must fail does fail
+        Rig r; bool ok = true; std::string why; auto done = [&] (bool o, const std::string& w) { ok = o; why = w; };
+        r.sim.dropStore = true; r.link.store(Type::Patch, 0, 1, "Nope", {}, done); r.run(4000); CHECK(! ok); r.sim.dropStore = false;
+        ok = true; r.sim.corrupt = true; r.link.write(r.sim.mem[0][9], 0, 2, done); r.run(4000); CHECK(! ok); r.sim.corrupt = false;
+        const int w0 = r.sim.writes; ok = true; r.link.store(Type::Patch, 5, 1, "x", {}, done); r.run(200); CHECK(! ok); ok = true; r.link.store(Type::Patch, 0, 100, "x", {}, done); r.run(200); CHECK(! ok); ok = true; r.link.rename(Type::Patch, 0, 0, "   ", done); r.run(200); CHECK(! ok); Preset e; ok = true; r.link.write(e, 0, 0, done); r.run(200); CHECK(! ok); CHECK(r.sim.writes == w0);
+    }
+    {   // something happens on the synth itself
+        Rig r; int cur = 0, nm = 0; r.link.onCurrent = [&] (const Preset&) { ++cur; }; r.link.onName = [&] (int b, int s, const std::string& n) { nm = b * 100 + s; CHECK(n == "P1-2"); };
+        r.sim.answer(r.sim.mem[0][102]); r.run(20); CHECK(cur == 1 && nm == 102); r.link.receive(frame(0x0A, { 4 }), 0); CHECK(r.link.channel == 5); r.link.onName = nullptr;
+        for (int i = 0; i < 20000; ++i) { Bytes b { 0xF0, 0, 0x21, 7, 0x19 }; const int n = std::rand() % 12; for (int k = 0; k < n; ++k) b.push_back(uint8_t(std::rand() % 128)); b.push_back(0xF7); r.link.receive(b, 0); }   // rubbish does no harm
+    }
+    if (fails) std::printf("%d of %d link checks failed\n", fails, checks); else std::printf("all %d link checks passed\n", checks);
+    return fails ? 1 : 0;
+}

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Cobalt8MController VERSION 0.1.0 LANGUAGES C CXX)
+project(Cobalt8MController VERSION 0.3.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -7,12 +7,23 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 enable_testing()
 add_executable(core_test tests/test_core.cpp)
 add_test(NAME core COMMAND core_test ${CMAKE_SOURCE_DIR}/map/params.csv)
+add_executable(link_test tests/test_link.cpp)
+add_test(NAME link COMMAND link_test ${CMAKE_SOURCE_DIR}/map/params.csv)
 
-# The plugin needs JUCE. CI clones it into third_party/JUCE.
-if(EXISTS ${CMAKE_SOURCE_DIR}/third_party/JUCE/CMakeLists.txt)
-    add_subdirectory(third_party/JUCE)
+# The plugin needs JUCE. CI clones it into third_party/JUCE; COBALT_JUCE_DIR points to another copy.
+set(COBALT_JUCE_DIR "${CMAKE_SOURCE_DIR}/third_party/JUCE" CACHE PATH "JUCE source folder")
+if(EXISTS ${COBALT_JUCE_DIR}/CMakeLists.txt)
+    add_subdirectory(${COBALT_JUCE_DIR} juce)
+    # JACK lets the sound input use any PipeWire channel on Linux. It is looked up when the plugin runs, so nobody has to install it.
+    if(UNIX AND NOT APPLE)
+        include(CheckIncludeFile)
+        check_include_file(jack/jack.h COBALT_HAVE_JACK)
+        if(COBALT_HAVE_JACK)
+            add_compile_definitions(JUCE_JACK=1)
+        endif()
+    endif()
     include(FetchContent)
-    FetchContent_Declare(cat_ui GIT_REPOSITORY https://github.com/SpeakingColors/cat-ui GIT_TAG c247023b9e61e1eda3de6f1da8170f08c4376501)
+    FetchContent_Declare(cat_ui GIT_REPOSITORY https://github.com/SpeakingColors/cat-ui GIT_TAG 66e91c060d651273eaf3ee9802c4916f0fd1e6da)
     FetchContent_MakeAvailable(cat_ui)
 
     juce_add_binary_data(Cobalt8MControllerData SOURCES map/params.csv)
@@ -24,18 +35,28 @@ if(EXISTS ${CMAKE_SOURCE_DIR}/third_party/JUCE/CMakeLists.txt)
         PLUGIN_CODE Cb01
         FORMATS VST3 Standalone
         PRODUCT_NAME "Cobalt8M Controller"
-        IS_MIDI_EFFECT TRUE
+        ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.png"
+        IS_SYNTH TRUE
+        IS_MIDI_EFFECT FALSE
         NEEDS_MIDI_INPUT TRUE
         NEEDS_MIDI_OUTPUT TRUE
-        VST3_CATEGORIES Tools
+        VST3_CATEGORIES Instrument External
         COPY_PLUGIN_AFTER_BUILD FALSE)
     target_sources(Cobalt8MController PRIVATE src/Plugin.cpp)
+
+    # Checks of the real processor and window against a make-believe synth: run under xvfb-run on Linux
+    juce_add_console_app(Cobalt8MPluginTest PRODUCT_NAME "Cobalt8MPluginTest")
+    target_sources(Cobalt8MPluginTest PRIVATE tests/plugin_test.cpp)
+    target_include_directories(Cobalt8MPluginTest PRIVATE src)
+    target_compile_definitions(Cobalt8MPluginTest PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_DISPLAY_SPLASH_SCREEN=0 JucePlugin_VersionString="${PROJECT_VERSION}")
+    target_link_libraries(Cobalt8MPluginTest PRIVATE Cobalt8MControllerData cat_ui::cat_ui juce::juce_audio_utils juce::juce_recommended_config_flags)
+    set_target_properties(Cobalt8MPluginTest PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
     # Offscreen snapshot tool (not shipped): renders every editor page to PNG, run under xvfb-run
     juce_add_console_app(Cobalt8MSnap PRODUCT_NAME "snap")
     target_sources(Cobalt8MSnap PRIVATE tools/snap.cpp)
     target_include_directories(Cobalt8MSnap PRIVATE src)
-    target_compile_definitions(Cobalt8MSnap PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_USE_XINERAMA=0 JUCE_DISPLAY_SPLASH_SCREEN=0)
+    target_compile_definitions(Cobalt8MSnap PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_USE_XINERAMA=0 JUCE_DISPLAY_SPLASH_SCREEN=0 JucePlugin_VersionString="${PROJECT_VERSION}")
     target_link_libraries(Cobalt8MSnap PRIVATE Cobalt8MControllerData cat_ui::cat_ui juce::juce_audio_utils juce::juce_recommended_config_flags)
     set_target_properties(Cobalt8MSnap PROPERTIES EXCLUDE_FROM_ALL TRUE)
     target_include_directories(Cobalt8MController PRIVATE src)

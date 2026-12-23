@@ -1,13 +1,13 @@
 -- Compiled into "Uninstall Cobalt8M Controller.app" by the release workflow (osacompile). Installed to /Applications by the .pkg.
--- Removes everything the installer put on the Mac. Saved presets are kept unless you choose to delete them.
+-- Removes everything the installer put on the Mac. Library, safety copies and setup are kept unless you choose to delete them.
 set productName to "Cobalt8M Controller"
-set folderName to "Cobalt8MController"
+set folderName to "Cobalt8M Controller"
 set presetsDir to (POSIX path of (path to application support folder from user domain)) & "Studio 87/" & folderName
 display dialog "Remove " & productName & " from this Mac?" & return & return & "This deletes the plugin, the standalone app, the manual and this uninstaller." buttons {"Cancel", "Remove"} default button "Cancel" with icon caution
 set keepPresets to true
 tell application "System Events" to set hasPresets to (exists folder presetsDir)
 if hasPresets then
-	set r to display dialog "Also delete your saved presets?" & return & return & presetsDir buttons {"Keep presets", "Delete presets"} default button "Keep presets" with icon caution
+	set r to display dialog "Also delete your data (preset library, safety copies, setup)?" & return & return & presetsDir buttons {"Keep presets", "Delete presets"} default button "Keep presets" with icon caution
 	if button returned of r is "Delete presets" then set keepPresets to false
 end if
 set cmds to "rm -rf '/Library/Audio/Plug-Ins/VST3/" & productName & ".vst3' '/Applications/" & productName & ".app' '/Library/Application Support/Studio 87/" & productName & "' '/Applications/Uninstall " & productName & ".app'; "
@@ -20,5 +20,5 @@ if keepPresets is false then
 	do shell script "rmdir " & quoted form of (POSIX path of (path to application support folder from user domain) & "Studio 87") & " 2>/dev/null; true"
 end if
 set doneMsg to productName & " was removed."
-if keepPresets then set doneMsg to doneMsg & return & "Your saved presets were kept."
+if keepPresets then set doneMsg to doneMsg & return & "Your data was kept."
 display dialog doneMsg buttons {"OK"} default button "OK"

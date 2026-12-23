@@ -17,9 +17,10 @@ jobs:
       - name: Build the VST3
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libx11-dev libxinerama-dev libxext-dev libxrandr-dev libxcursor-dev libxcomposite-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev xvfb unzip
+          sudo apt-get install -y libasound2-dev libx11-dev libxinerama-dev libxext-dev libxrandr-dev libxcursor-dev libxcomposite-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev xvfb unzip libjack-jackd2-dev
+          git clone --depth 1 --branch 8.0.16-security https://github.com/juce-framework/JUCE.git third_party/JUCE
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --parallel 4
+          cmake --build build --parallel 4 --target Cobalt8MController_VST3
       - name: Run pluginval
         timeout-minutes: 20
         shell: bash
@@ -27,6 +28,7 @@ jobs:
           curl -fsSL -o pv.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Linux.zip
           echo "c01c49d8063965c4c2dea8324468336768f5c9139e0b1caebde14c2400b55352  pv.zip" | sha256sum -c -
           unzip -q pv.zip; chmod +x pluginval
+          n=$(find build -type d -name "*.vst3" | wc -l); [ "$n" -gt 0 ] || { echo "::error::no plugin was built"; exit 1; }
           set +e; rc=0
           while IFS= read -r v; do
             echo "Testing $v"
