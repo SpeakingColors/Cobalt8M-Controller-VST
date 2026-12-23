@@ -11,14 +11,14 @@ Controller for the Modal Cobalt8M, in the style of Modal's own app.
 - [x] 0.3.0: window follows the approved mockup with every control live; drawings can be dragged; menus and questions inside the window; undo, redo, A and B
 - [x] 0.3.0: sound of the synth on the track from an interface input; remembered setup; project recall
 - [x] Checks against a simulated synth (`tests/`), run in CI; pluginval now really loads the plugin
+- [x] 0.4.0: the synth's own menu settings; sequences read and written in the two parts they really travel in; names for the delay modes and chord inversions; CLAP version
 
 ## Next
 - [ ] First test on the real Cobalt8M: read, two-way knobs, store in one spare place, backup, restore. Then set the `hw` column in map/params.csv
 - [ ] Test in Ableton Live, Bitwig and Studio One
-- [ ] Sequencer grid: needs the layout of a stored sequence
-- [ ] The synth's own menu settings (filters, clock source, screen and so on): the numbers are only partly known
+- [ ] Sequencer grid: needs one known sequence from a real unit (a few notes at known steps, exported as .syx) to find out what the bytes mean
+- [ ] Synth settings: check on the unit what it tells when asked; Omni and sync configuration
 - [ ] Real units for cutoff, LFO rate and delay time (needs measurements on the unit)
-- [ ] Names of the three delay modes
 - [ ] Later: other Modal synths (for example Argon8)
 
 ## Every cat plugin

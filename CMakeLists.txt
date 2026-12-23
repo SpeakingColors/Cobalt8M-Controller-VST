@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Cobalt8MController VERSION 0.3.0 LANGUAGES C CXX)
+project(Cobalt8MController VERSION 0.4.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -25,6 +25,9 @@ if(EXISTS ${COBALT_JUCE_DIR}/CMakeLists.txt)
     include(FetchContent)
     FetchContent_Declare(cat_ui GIT_REPOSITORY https://github.com/SpeakingColors/cat-ui GIT_TAG 66e91c060d651273eaf3ee9802c4916f0fd1e6da)
     FetchContent_MakeAvailable(cat_ui)
+    # CLAP version of the plugin (MIT licensed wrapper), pinned to one commit
+    FetchContent_Declare(clap_juce GIT_REPOSITORY https://github.com/free-audio/clap-juce-extensions GIT_TAG cacbc07d54a86f35c2c4430ab37cdb57b6b746da)
+    FetchContent_MakeAvailable(clap_juce)
 
     juce_add_binary_data(Cobalt8MControllerData SOURCES map/params.csv)
     set_target_properties(Cobalt8MControllerData PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -33,6 +36,7 @@ if(EXISTS ${COBALT_JUCE_DIR}/CMakeLists.txt)
         COMPANY_NAME "Studio 87"
         PLUGIN_MANUFACTURER_CODE Stu8
         PLUGIN_CODE Cb01
+        BUNDLE_ID io.github.speakingcolors.cobalt8mcontroller
         FORMATS VST3 Standalone
         PRODUCT_NAME "Cobalt8M Controller"
         ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.png"
@@ -62,4 +66,5 @@ if(EXISTS ${COBALT_JUCE_DIR}/CMakeLists.txt)
     target_include_directories(Cobalt8MController PRIVATE src)
     target_compile_definitions(Cobalt8MController PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_DISPLAY_SPLASH_SCREEN=0)
     target_link_libraries(Cobalt8MController PRIVATE Cobalt8MControllerData cat_ui::cat_ui juce::juce_audio_utils juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+    clap_juce_extensions_plugin(TARGET Cobalt8MController CLAP_ID "com.studio87.cobalt8mcontroller" CLAP_FEATURES instrument synthesizer)
 endif()

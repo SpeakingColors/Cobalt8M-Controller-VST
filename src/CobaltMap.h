@@ -84,9 +84,10 @@ inline const Choices* choices(const std::string& id)
         m["cc_60"] = { { 0, "Forward" }, { 1, "Backward" }, { 2, "Pendulum" }, { 3, "Pendulum 2" }, { 4, "Rev Pendulum" }, { 5, "Rev Pendulum 2" }, { 6, "Shuffle" }, { 7, "Random" }, { 8, "Chord" }, { 9, "Note Forward" }, { 10, "Note Backward" }, { 11, "Note Pendulum" }, { 12, "Note Pendulum 2" }, { 13, "Note Rev Pend" }, { 14, "Note Rev Pend 2" } };
         m["cc_59"] = { { 0, "1" }, { 1, "2" }, { 2, "3" }, { 3, "4" } };
         m["cc_40"] = { { 125, "-3" }, { 126, "-2" }, { 127, "-1" }, { 0, "0" }, { 1, "+1" }, { 2, "+2" }, { 3, "+3" }, { 4, "+4" } };
-        m["cc_41"] = { { 0, "Mode 1" }, { 1, "Mode 2" }, { 2, "Mode 3" } };
+        m["cc_41"] = { { 0, "Colour" }, { 1, "Clean" }, { 2, "Long" } };
         const Choices onOff { { 0, "Off" }, { 127, "On" } };
         for (auto* id2 : { "cc_55", "cc_58", "cc_64", "cc_96", "cc_69", "cc_70", "cc_71", "cc_72", "nr_149", "nr_153", "nr_154" }) m[id2] = onOff;
+        { int n = 0; for (auto* t : { "Off", "Oct 1 : 1", "Oct 1 : 2", "Oct 1 : 3", "Oct 1 : 4", "Oct 1 : 5", "Oct 1 : 6", "Oct 1 : 7", "Oct 1 : 8", "Oct 2 : 1", "Oct 2 : 2", "Oct 2 : 3", "Oct 2 : 4", "Oct 2 : 5", "Oct 2 : 6", "Oct 2 : 7", "Oct 2 : 8", "Even 1 : 1", "Even 1 : 2", "Even 1 : 3", "Even 1 : 4", "Even 2 : 1", "Even 2 : 2", "Even 2 : 3", "Even 2 : 4", "Odd 1 : 1", "Odd 1 : 2", "Odd 1 : 3", "Odd 1 : 4", "Odd 2 : 1", "Odd 2 : 2", "Odd 2 : 3", "Odd 2 : 4", "Shuffle 1", "Shuffle 2", "Shuffle 3", "Shuffle 4" }) m["nr_189"].push_back({ n++, t }); }
         m["nr_195"] = { { 0, "Off" }, { 1, "On" } }; m["nr_197"] = { { 0, "Legacy" }, { 1, "Relative" }, { 2, "Bipolar" } };
         Choices src { { 127, "-" } }; const char* sn[] { "LFO-1", "LFO-2", "LFO-3", "MEG", "Note", "Velo", "Expr", "AftT", "X+", "X-", "Y+", "Y-" }; for (int i = 0; i < 12; ++i) src.push_back({ i, sn[i] });
         for (int i = 100; i < 108; ++i) m["cc_" + std::to_string(i)] = src;

@@ -26,5 +26,10 @@ int main(int argc, char** argv)
         proc.ui.page = page; std::unique_ptr<juce::AudioProcessorEditor> ed(proc.createEditor()); ed->setVisible(true); if (argc > 2) ed->setSize(int(ctled::kDesignW), int(ctled::kDesignH));
         auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, 1.0f); juce::PNGImageFormat png; juce::FileOutputStream os(out.getChildFile("page" + juce::String(page) + ".png")); os.setPosition(0); os.truncate(); png.writeImageToStream(img, os);
     }
+    {   // the settings of the synth itself
+        for (auto& m : cobalt::synthMenu()) if (m.reported()) sim.menu[m.cmd[0]] = m.id == "tuning" ? 64 : m.id == "led" ? 100 : m.id == "lcd" ? 8 : m.id == "mpe_bend" ? 48 : m.list.empty() ? m.lo : juce::jmin(m.hi, 1);
+        proc.ui.page = 5; std::unique_ptr<juce::AudioProcessorEditor> ed(proc.createEditor()); if (argc > 2) ed->setSize(int(ctled::kDesignW), int(ctled::kDesignH)); auto& v = static_cast<ctled::CtlEditor*>(ed.get())->view; ed->createComponentSnapshot(ed->getLocalBounds(), true, 0.5f); const auto p = v.find(juce::String::fromUTF8("Synth settings\342\200\246")); v.down(p, 1); v.up(p); run(700); for (int k = 0; k < 8; ++k) { proc.setMenu(*cobalt::findSetting("din" + std::to_string(k)), k != 6); run(20); } proc.message.clear(); proc.messageAt = 0;
+        auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, 1.0f); juce::PNGImageFormat png; juce::FileOutputStream os(out.getChildFile("page6.png")); os.setPosition(0); os.truncate(); png.writeImageToStream(img, os);
+    }
     CtlProcessor::dataOverride().deleteRecursively(); return 0;
 }

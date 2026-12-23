@@ -51,8 +51,16 @@ Cobalt8M Controller puts your Modal Cobalt8M inside your DAW. Every part of a pa
 - No DAW port wanted? Choose "Through the DAW" as MIDI port. Then only knobs, notes and preset numbers work, and the DAW must send the track's MIDI to the synth.
 - A note hangs: "All notes off" on the Keyboard page.
 
+# The settings of the synth itself
+- Settings, then "Synth settings...", shows the Cobalt8M's own menu: MIDI, clock, pedal type, curves, screen, headphone level, MPE and the filters of its MIDI sockets.
+- These belong to the synth, not to a sound or a project. A project never changes them. Nothing is sent by opening the page: a setting goes out only when you choose a value.
+- Headphone Level and Gain Boost can make things a lot louder. Turn your volume down first.
+
 # Honest status
 - This version was tested against a make-believe Cobalt8M in software, never yet on the real one. The messages were worked out from how the official editor talks to the synth and from the CC chart in the manual. Make a backup before you store.
-- Not in this version: drawing sequencer steps (sequences can be loaded, linked, renamed, copied and backed up), the synth's own menu settings and firmware updates. Use MODALapp for those.
+- Not in this version: drawing sequencer steps (sequences can be loaded, linked, renamed, copied and backed up) and firmware updates. Use MODALapp for those.
+- Cutoff, LFO rate and delay time are shown as the numbers the synth uses, not in Hz or milliseconds. Those need to be measured on a real unit.
+- Omni, sync configuration and joystick calibration are left to the synth's own menu.
+- The synth settings page was built from how the official editor sends these settings. Whether the synth tells all of them when it is asked is not known yet: what it does not tell is shown as "not read" or "not known".
 - Three values are shown as the synth's plain numbers because their real unit is not known: cutoff, LFO rate and delay time.
 - Free and open source (AGPL-3.0-or-later). It collects nothing and never goes online.

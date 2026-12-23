@@ -18,9 +18,12 @@ modules:
     build-commands:
       - git clone --depth 1 --branch 8.0.16-security https://github.com/juce-framework/JUCE.git third_party/JUCE
       - cmake -S . -B _b -G Ninja -DCMAKE_BUILD_TYPE=Release
-      - cmake --build _b --parallel 2 --target Cobalt8MController_VST3
+      - cmake --build _b --parallel 2 --target Cobalt8MController_VST3 Cobalt8MController_CLAP
+      - find _b \( -name '*.so' -path '*.vst3/*' -o -name '*.clap' -type f \) -exec strip {} \;
       - mkdir -p /app/extensions/Plugins/Cobalt8MController/vst3
-      - cp -r "$(find _b -type d -name '*.vst3' | head -1)" /app/extensions/Plugins/Cobalt8MController/vst3/
+      - cp -r "$(dirname "$(find _b -type d -name Contents -path '*.vst3/Contents' | head -1)")" /app/extensions/Plugins/Cobalt8MController/vst3/
+      - mkdir -p /app/extensions/Plugins/Cobalt8MController/clap
+      - cp "$(find _b -name '*.clap' | head -1)" /app/extensions/Plugins/Cobalt8MController/clap/
     sources:
       - type: dir
         path: .

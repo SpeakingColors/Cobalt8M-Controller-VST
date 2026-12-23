@@ -157,6 +157,10 @@ Notes on the chart:
 ## Presets (SysEx)
 The plugin reads and writes patches, sequences and FX presets. The messages it uses are in `src/CobaltLink.h`, the place of every control inside a patch is in `src/CobaltMap.h`. Tested against a simulated synth only, not yet on the real unit.
 
+A sequence travels as two data messages (command 10): the first number after the command is the part (0 or 1), the second the slot. The parts hold 3512 and 608 bytes, packed in groups of 8 (seven bytes and their top bits). Their meaning is not known yet. The name follows as for the other presets.
+
+The synth's own menu settings are one command each, `F0 00 21 07 19 <command> <value> F7`; the list with values is in `src/SynthMenu.h`. Lists count from 0. DIN and USB thru (0F) and the socket filters (0D) take the part first; in a filter 1 means blocked. The plugin asks for them with 01 04 00. All of this is untested on hardware.
+
 Never send commands 09 or 0A to the synth to "ask" something: they change settings. The version is asked with command 01 01.
 
 ## Screen map (parameter groups)

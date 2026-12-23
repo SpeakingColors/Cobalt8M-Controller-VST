@@ -2,13 +2,16 @@
 // Every message is F0 00 21 07 19 <command> ... F7. Requests only read. The three writing commands (store, rename, send) are used
 // only when the user asks, and what was stored is read back before it is called done.
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
 #include "CobaltMap.h"
+#include "SynthMenu.h"
 
 namespace cobalt
 {
@@ -36,12 +39,20 @@ inline std::string cleanName(const std::string& s)           // plain printable 
 }
 inline Bytes nameBytes(const std::string& s) { const auto c = cleanName(s); return Bytes(c.begin(), c.end()); }
 
-// One preset: the message that carries it, exactly as the synth sent it, and its name.
+// A sequence travels as two messages: its number says which part it is, where other presets say their bank.
+constexpr size_t kSeqPart[2] { 3512, 608 }; constexpr size_t kSeqBytes = kSeqPart[0] + kSeqPart[1];
+
+// One preset: what the synth sent, unchanged, and its name.
 struct Preset
 {
-    Type type = Type::Patch; int bank = 0, slot = 0; std::string name; Bytes data;       // data: everything after bank and slot
-    bool valid() const { return type == Type::Patch ? data.size() == size_t(kPatchBytes) : data.size() > 8; }
-    Bytes message() const { Bytes b { uint8_t(bank), uint8_t(slot) }; b.insert(b.end(), data.begin(), data.end()); return frame(cmdFor(type).data, b); }
+    Type type = Type::Patch; int bank = 0, slot = 0; std::string name; Bytes data;       // data: everything after bank and slot; for a sequence both parts, one after the other
+    bool valid() const { return type == Type::Patch ? data.size() == size_t(kPatchBytes) : type == Type::Sequence ? data.size() == kSeqBytes : data.size() > 8; }
+    std::vector<Bytes> messages() const
+    {
+        std::vector<Bytes> v; const bool seq = type == Type::Sequence; auto from = data.begin(); if (! valid()) return v;
+        for (int part = 0; part < (seq ? 2 : 1); ++part) { const auto to = seq ? from + long(kSeqPart[part]) : data.end(); Bytes b { uint8_t(seq ? part : bank), uint8_t(slot) }; b.insert(b.end(), from, to); v.push_back(frame(cmdFor(type).data, b)); from = to; }
+        return v;
+    }
     Bytes nameMessage() const { Bytes b { uint8_t(bank), uint8_t(slot), 0 }; const auto n = nameBytes(name); b.insert(b.end(), n.begin(), n.end()); return frame(cmdFor(type).name, b); }
     Patch patch() const { Patch p {}; for (size_t i = 0; i < p.size() && i < data.size(); ++i) p[i] = data[i]; return p; }
 };
@@ -49,11 +60,12 @@ inline Bytes patchData(const Patch& p) { Bytes b; for (auto x : p) b.push_back(u
 
 // A .syx file: the presets in it, in order. Names follow or precede their data. Anything that is not a Cobalt8 preset is refused.
 struct FileResult { std::vector<Preset> presets; std::string error; };
-inline Bytes fileOf(const std::vector<Preset>& v) { Bytes b; for (auto& p : v) { auto m = p.message(); b.insert(b.end(), m.begin(), m.end()); m = p.nameMessage(); b.insert(b.end(), m.begin(), m.end()); } return b; }
+inline Bytes fileOf(const std::vector<Preset>& v) { Bytes b; for (auto& p : v) { for (auto& d : p.messages()) b.insert(b.end(), d.begin(), d.end()); const auto m = p.nameMessage(); b.insert(b.end(), m.begin(), m.end()); } return b; }
 inline bool readName(const Bytes& m, int& bank, int& slot, std::string& name)      // F0 00 21 07 19 cmd bank slot ? name... F7
 {
     if (m.size() < 10) return false; bank = m[6]; slot = m[7]; name = cleanName(std::string(m.begin() + 9, m.end() - 1)); return true;
 }
+inline bool half(const FileResult& r) { return ! r.presets.empty() && ! r.presets.back().valid(); }       // a sequence of which the second part has not come yet
 inline FileResult readFile(const Bytes& b)
 {
     FileResult r; size_t i = 0; if (b.empty()) { r.error = "The file is empty."; return r; }
@@ -68,7 +80,14 @@ inline FileResult readFile(const Bytes& b)
         for (Type t : { Type::Patch, Type::Sequence, Type::Fx })
         {
             const auto c = cmdFor(t);
-            if (m[5] == c.data && m.size() > 9)
+            if (t == Type::Sequence && m[5] == c.data && m.size() > 9)
+            {
+                auto* last = r.presets.empty() ? nullptr : &r.presets.back(); const bool second = m[6] == 1;
+                if (m[6] > 1 || m.size() != kSeqPart[m[6]] + 9 || (second && (last == nullptr || last->type != t || last->slot != m[7] || last->data.size() != kSeqPart[0])) || (! second && half(r))) { r.error = "A sequence in the file is not complete."; r.presets.clear(); return r; }
+                if (second) { last->data.insert(last->data.end(), m.begin() + 8, m.end() - 1); continue; }
+                Preset p; p.type = t; p.slot = m[7]; p.data.assign(m.begin() + 8, m.end() - 1); if (es == p.slot && eb >= 0 && et == t) { p.name = early; p.bank = eb; } eb = -1; r.presets.push_back(std::move(p));
+            }
+            else if (m[5] == c.data && m.size() > 9)
             {
                 Preset p; p.type = t; p.bank = m[6]; p.slot = m[7]; p.data.assign(m.begin() + 8, m.end() - 1);
                 if (! p.valid()) { r.error = "A " + std::string(typeName(t)) + " in the file has the wrong length."; r.presets.clear(); return r; }
@@ -82,7 +101,9 @@ inline FileResult readFile(const Bytes& b)
             }
         }
     }
-    if (r.presets.empty()) r.error = "No Cobalt8 presets in this file."; return r;
+    if (half(r)) { r.error = "A sequence in the file is not complete."; r.presets.clear(); return r; }
+    if (r.presets.empty()) r.error = "No Cobalt8 presets in this file.";
+    return r;
 }
 
 class Link
@@ -94,9 +115,11 @@ public:
 
     std::function<void(const Preset&)> onCurrent;                          // the sound now playing, or a part of it, arrived without being asked for
     std::function<void(int bank, int slot, const std::string&)> onName;    // the synth says which patch it shows
+    std::map<int, int> told;                                               // the synth's own settings it has told, by command
+    int toldCount = 0;                                                     // goes up with every one of them
     std::string firmware; int channel = 0;                                  // 0: not known yet
 
-    void reset() { jobs.clear(); firmware.clear(); channel = 0; }
+    void reset() { jobs.clear(); firmware.clear(); channel = 0; told.clear(); ++toldCount; }
     size_t waiting() const { return jobs.size(); }
     bool answered() const { return heard; }
 
@@ -116,6 +139,14 @@ public:
         collect(j, Type::Patch, p, got, -1, -1);
         j.done = [p, got, cb] (bool, const std::string&) { const bool ok = (*got & 1) != 0 && p->valid(); cb(ok, *p, ok ? "" : "no answer"); };
         jobs.push_back(std::move(j));
+    }
+    // Asks for the synth's own menu settings. What it tells comes in through receive().
+    void readMenu(Done done) { Job j; j.out = { frame(0x01, { 0x04, 0x00 }) }; j.timeout = 600; const int before = toldCount; j.done = [this, before, done] (bool, const std::string&) { if (done) done(toldCount != before, ""); }; jobs.push_back(std::move(j)); }
+    // Changes one of them. Only ever because the user chose it.
+    bool setMenu(const Setting& s, int v)
+    {
+        if (v < s.lo || v > s.hi) return false; Bytes b; for (size_t i = 1; i < s.cmd.size(); ++i) b.push_back(uint8_t(s.cmd[i])); b.push_back(uint8_t(s.flip ? s.hi - v + s.lo : v));
+        Job j; j.out = { frame(uint8_t(s.cmd[0]), b) }; j.timeout = 0; jobs.push_back(std::move(j)); return true;
     }
     void readSlot(Type t, int bank, int slot, Got cb) { jobs.push_back(readJob(t, bank, slot, std::move(cb))); }
     // Many slots in a row. progress(done, total) can return false to stop.
@@ -143,7 +174,7 @@ public:
     {
         if (! p.valid() || ! okSlot(bank, slot)) { done(false, "not a valid preset"); return; }
         Preset q = p; q.bank = bank; q.slot = slot; if (cleanName(q.name).empty()) q.name = "Untitled";
-        Job j; j.out = { q.message() }; j.timeout = 150;                                         // time to take it in
+        Job j; j.out = q.messages(); j.timeout = q.type == Type::Sequence ? 600 : 150;                                         // time to take it in
         j.done = [this, q, done] (bool, const std::string&) { jobs.push_front(storeJob(q.type, q.bank, q.slot, q.name, q.data, done)); };
         jobs.push_back(std::move(j));
     }
@@ -155,6 +186,7 @@ public:
         heard = true;
         if (m[5] == 0x09 && m.size() >= 9) firmware = std::to_string(m[6]) + "." + std::to_string(m[7]);
         if (m[5] == 0x0A && m.size() >= 8) channel = std::min(16, m[6] + 1);
+        if (m.size() == 8) for (auto& st : synthMenu()) if (st.reported() && st.cmd[0] == m[5] && m[6] >= st.lo && m[6] <= st.hi) { told[m[5]] = m[6]; ++toldCount; }
         if (! jobs.empty() && jobs.front().sent && jobs.front().onMsg)
         {
             const Step s = jobs.front().onMsg(m);
@@ -181,24 +213,32 @@ private:
     static bool okSlot(int b, int s) { return b >= 0 && b < kBanks && s >= 0 && s < kSlots; }
     void finish(bool ok, const std::string& why) { auto d = std::move(jobs.front().done); jobs.pop_front(); if (d) d(ok, why); }
 
-    // A preset comes as two messages, the data and the name, in either order. bank -1: whatever slot it says.
+    // A preset comes as its data (a sequence: in two parts) and its name, in any order. bank -1: whatever slot it says.
+    enum Part { Data = 1, Name = 2, Second = 4, Odd = 8 };
+    static bool whole(int got, Type t) { return (got & Data) && (t != Type::Sequence || (got & Second)); }
+    static std::string why(int got) { return got & Odd ? "the synth answered in a way this version does not know" : got & (Data | Second) ? "only a part of it came" : "no answer"; }
     static void collect(Job& j, Type t, std::shared_ptr<Preset> p, std::shared_ptr<int> got, int bank, int slot)
     {
-        const auto c = cmdFor(t); p->type = t; p->bank = std::max(0, bank); p->slot = std::max(0, slot);
-        j.onMsg = [c, p, got, bank, slot] (const Bytes& m)
+        const auto c = cmdFor(t); p->type = t; p->bank = std::max(0, bank); p->slot = std::max(0, slot); if (t == Type::Sequence) p->data.assign(kSeqBytes, 0);
+        j.onMsg = [c, t, p, got, bank, slot] (const Bytes& m)
         {
-            if (m[5] != c.data && m[5] != c.name) return Step::Ignore;
-            if (m.size() < 9 || (bank >= 0 && (m[6] != bank || m[7] != slot))) return Step::Ignore;
-            if (m[5] == c.data) { Preset q = *p; q.data.assign(m.begin() + 8, m.end() - 1); if (! q.valid()) return Step::Ignore; p->data = q.data; if (! (*got & 2)) { p->bank = m[6]; p->slot = m[7]; } *got |= 1; }
-            else { int b = 0, s = 0; std::string n; if (! readName(m, b, s, n)) return Step::Ignore; p->name = n; p->bank = b; p->slot = s; *got |= 2; }
-            return *got == 3 ? Step::Finished : Step::Used;
+            if ((m[5] != c.data && m[5] != c.name) || m.size() < 9) return Step::Ignore;
+            if (m[5] == c.data && t == Type::Sequence)
+            {
+                const int part = m[6]; if (part > 1 || m.size() != kSeqPart[part] + 9 || (slot >= 0 && m[7] != slot)) { *got |= Odd; return Step::Ignore; }
+                std::copy(m.begin() + 8, m.end() - 1, p->data.begin() + long(part ? kSeqPart[0] : 0)); *got |= part ? Second : Data;
+            }
+            else if (bank >= 0 && (m[6] != bank || m[7] != slot)) { *got |= Odd; return Step::Ignore; }
+            else if (m[5] == c.data) { Preset q = *p; q.data.assign(m.begin() + 8, m.end() - 1); if (! q.valid()) { *got |= Odd; return Step::Ignore; } p->data = q.data; if (! (*got & Name)) { p->bank = m[6]; p->slot = m[7]; } *got |= Data; }
+            else { int b = 0, s = 0; std::string n; if (! readName(m, b, s, n)) return Step::Ignore; p->name = n; p->bank = b; p->slot = s; *got |= Name; }
+            return whole(*got, t) && (*got & Name) ? Step::Finished : Step::Used;
         };
     }
     Job readJob(Type t, int bank, int slot, Got cb)
     {
-        Job j; j.out = { frame(cmdFor(t).request, { uint8_t(bank), uint8_t(slot) }) }; j.timeout = 1500; auto p = std::make_shared<Preset>(); auto got = std::make_shared<int>(0);
+        Job j; j.out = { frame(cmdFor(t).request, { uint8_t(bank), uint8_t(slot) }) }; j.timeout = t == Type::Sequence ? 4000 : 1500; auto p = std::make_shared<Preset>(); auto got = std::make_shared<int>(0);
         collect(j, t, p, got, bank, slot);
-        j.done = [p, got, cb] (bool, const std::string&) { const bool ok = (*got & 1) != 0; cb(ok, *p, ok ? "" : "no answer"); };
+        j.done = [t, p, got, cb] (bool, const std::string&) { const bool ok = whole(*got, t); cb(ok, *p, ok ? "" : why(*got)); };
         return j;
     }
     Job storeJob(Type t, int bank, int slot, const std::string& name, Bytes expect, Done done)

@@ -71,6 +71,23 @@ int main(int argc, char** argv)
         r.sim.answer(r.sim.mem[0][102]); r.run(20); CHECK(cur == 1 && nm == 102); r.link.receive(frame(0x0A, { 4 }), 0); CHECK(r.link.channel == 5); r.link.onName = nullptr;
         for (int i = 0; i < 20000; ++i) { Bytes b { 0xF0, 0, 0x21, 7, 0x19 }; const int n = std::rand() % 12; for (int k = 0; k < n; ++k) b.push_back(uint8_t(std::rand() % 128)); b.push_back(0xF7); r.link.receive(b, 0); }   // rubbish does no harm
     }
+    {   // sequences come in two parts
+        CHECK(kSeqBytes == 4120); Rig r; bool ok = false; Preset got; std::string why; auto& src = r.sim.mem[1][42]; for (size_t i = 0; i < src.data.size(); ++i) src.data[i] = uint8_t((i * 31 + i / 128) & 127);
+        for (bool nf : { false, true }) { r.sim.nameFirst = nf; ok = false; r.link.readSlot(Type::Sequence, 0, 42, [&] (bool o, const Preset& p, const std::string&) { ok = o; got = p; }); r.run(300); CHECK(ok && got.data == src.data && got.name == "P0-42" && got.slot == 42 && got.bank == 0); }
+        const auto m = got.messages(); CHECK(m.size() == 2 && m[0].size() == 3512 + 9 && m[1].size() == 608 + 9 && m[0][6] == 0 && m[1][6] == 1 && m[0][7] == 42 && m[1][7] == 42);
+        auto two = got; two.slot = 43; two.name = "Second"; const auto file = fileOf({ got, two }); auto back = readFile(file); CHECK(back.error.empty() && back.presets.size() == 2 && back.presets[0].data == got.data && back.presets[1].name == "Second" && back.presets[1].slot == 43);
+        { Bytes b = m[0]; CHECK(! readFile(b).error.empty()); b.insert(b.end(), m[0].begin(), m[0].end()); CHECK(! readFile(b).error.empty()); CHECK(! readFile(m[1]).error.empty()); Bytes c = m[0]; auto w = m[1]; w[7] = 9; c.insert(c.end(), w.begin(), w.end()); CHECK(! readFile(c).error.empty()); }
+        { Bytes b = got.nameMessage(); b.insert(b.end(), m[0].begin(), m[0].end()); b.insert(b.end(), m[1].begin(), m[1].end()); const auto x = readFile(b); CHECK(x.error.empty() && x.presets.size() == 1 && x.presets[0].name == "P0-42"); }
+        r.sim.half = true; ok = true; r.link.readSlot(Type::Sequence, 0, 42, [&] (bool o, const Preset&, const std::string& w) { ok = o; why = w; }); r.run(6000); CHECK(! ok && why == "only a part of it came"); r.sim.half = false;
+        ok = true; r.link.readSlot(Type::Sequence, 0, 7, [&] (bool o, const Preset&, const std::string& w) { ok = o; why = w; }); r.link.tick(r.t); r.sim.out.clear(); r.link.receive(frame(0x10, Bytes(300, 1)), r.t); r.run(6000); CHECK(! ok && why.find("does not know") != std::string::npos);
+    }
+    {   // the synth's own menu: asked for, told, changed; one message for one choice
+        std::set<std::string> idset; for (auto& s : synthMenu()) { CHECK(idset.insert(s.id).second && s.lo <= s.hi && ! s.tip.empty() && s.cmd[0] != 0x09 && (s.cmd[0] < 0x41 || s.cmd[0] > 0x45)); CHECK(s.list.empty() || int(s.list.size()) == s.hi - s.lo + 1); for (int x = s.lo; x <= s.hi; ++x) CHECK(! s.text(x).empty() && s.text(x) != "?"); CHECK(s.text(s.hi + 1) == "?"); } CHECK(idset.size() == 44);
+        Rig r; bool ok = false; r.link.readMenu([&] (bool o, const std::string&) { ok = o; }); r.run(1000); CHECK(ok && r.link.told.size() == 5 && r.link.told[0x2A] == 2 && r.link.channel == 1 && r.sim.seen.size() == 1 && r.sim.seen[0] == frame(0x01, { 4, 0 }));
+        for (auto& s : synthMenu()) for (int x : { s.lo, s.hi }) { r.sim.seen.clear(); CHECK(r.link.setMenu(s, x)); r.run(20); CHECK(r.sim.seen.size() == 1 && isCobalt(r.sim.seen[0]) && int(r.sim.seen[0][5]) == s.cmd[0] && r.sim.seen[0].size() == 6 + s.cmd.size() + 1 && int(r.sim.seen[0][5 + s.cmd.size()]) == (s.flip ? s.hi + s.lo - x : x)); } CHECK(! r.link.setMenu(*findSetting("velo"), 6) && ! r.link.setMenu(*findSetting("mpe_n"), 0) && r.sim.writes == 0);
+        r.link.receive(frame(0x2A, { 99 }), r.t); CHECK(r.link.told[0x2A] == 2);      // nonsense is not believed
+        r.sim.dead = true; ok = true; r.link.readMenu([&] (bool o, const std::string&) { ok = o; }); r.run(1000); CHECK(! ok); r.link.reset(); CHECK(r.link.told.empty());
+    }
     if (fails) std::printf("%d of %d link checks failed\n", fails, checks); else std::printf("all %d link checks passed\n", checks);
     return fails ? 1 : 0;
 }

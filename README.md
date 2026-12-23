@@ -14,12 +14,13 @@ Your Modal Cobalt8M inside your DAW: every knob, both ways, with its whole prese
 - **The whole patch**: 147 automatable controls with their real names and units: 40 algorithms, 31 filters, three envelopes, three LFOs, eight mod slots, 26 effects with the right knob names, arp, chord, voice modes.
 - **Both ways**: turn a knob here or on the synth, the other side follows. The plugin opens the synth's MIDI port itself, so it works the same in every DAW.
 - **Presets**: read, search, tag, load, store, rename, copy, swap and empty the 500 patches; the same for sequences and FX presets. Backup and restore everything as .syx.
+- **The synth's own menu**: MIDI, clock, pedal, curves, screen, headphone level, MPE and socket filters, from the Settings page.
 - **Safe**: the old preset is saved to a file before anything is replaced, and what was stored is read back.
 - **On the track**: choose the interface input your synth is plugged into and its sound arrives on the track.
 - Undo, redo, A and B, Init, a random button that makes playable sounds, envelopes and waves you can drag.
 
 ## Status
-**0.3.0, not yet tried on a real Cobalt8M.** It passes its checks against a make-believe synth on Linux and builds on Linux, Windows and macOS. Make a backup before you store something. Not included: drawing sequencer steps, the synth's own menu settings and firmware updates.
+**0.4.0, not yet tried on a real Cobalt8M.** It passes its checks against a make-believe synth on Linux and builds on Linux, Windows and macOS. Make a backup before you store something. Not included: drawing sequencer steps and firmware updates.
 
 ## Download
 Test builds are on the [Releases page](https://github.com/SpeakingColors/Cobalt8M-Controller-VST/releases).
