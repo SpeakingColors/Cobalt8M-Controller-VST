@@ -159,6 +159,8 @@ The plugin reads and writes patches, sequences and FX presets. The messages it u
 
 First contact: `F0 00 21 07 64 01 01 F7` (a general address, not the Cobalt's 19). A Cobalt8 answers `F0 00 21 07 19 01 02 <session> <x> F7`. The editor then gives it a session number, `19 01 04 7E`, and sets it back to 0 before it closes, `19 01 04 00`. Without a session a real unit still reads out its slots, but does not answer `19 01 03` (the sound now playing) and does not tell its settings.
 
+A patch sent to the edit memory (`02 00 00` and 128 bytes) comes back about 55 ms later as a copy that carries the bank and slot the synth is on. With MPE on, controllers (except 74) and program changes belong on the MPE master channel (1 or 16), not on the note channels.
+
 A sequence travels in two parts (command 10): the first number after the command is the part (0 or 1), the second the slot. The parts hold 3512 and 608 bytes. A real unit sends them in pieces of 200 bytes about 20 ms apart (18 and 4 pieces), after the name. Both are packed in groups of 8: seven bytes, then their top bits (bit 6 belongs to the first).
 
 Inside, read from four sequences of a real unit:

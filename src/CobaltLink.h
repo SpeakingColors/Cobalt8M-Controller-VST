@@ -185,6 +185,16 @@ public:
     // Plays a patch without storing it.
     void sendPatch(const Patch& p) { Job j; Bytes b { 0, 0 }; const auto d = patchData(p); b.insert(b.end(), d.begin(), d.end()); j.out = { frame(0x02, b) }; j.timeout = 0; jobs.push_back(std::move(j)); }
 
+    // The same, and waits for the synth's own copy of it: that says which slot the synth is on. -1: no copy came.
+    void playPatch(const Patch& p, std::function<void(int slot)> cb)
+    {
+        Job j; Bytes b { 0, 0 }; const auto d = patchData(p); b.insert(b.end(), d.begin(), d.end()); j.out = { frame(0x02, b) }; j.timeout = 400; auto at = std::make_shared<int>(-1);
+        j.onMsg = [d, at] (const Bytes& m) { if (m[5] != 0x02 || m.size() != d.size() + 9 || ! std::equal(d.begin(), d.end(), m.begin() + 8)) return Step::Ignore; *at = m[6] * 100 + m[7]; return Step::Finished; };
+        j.done = [at, cb] (bool, const std::string&) { cb(*at); }; jobs.push_back(std::move(j));
+    }
+    // Ordinary MIDI messages in line with the rest, then a pause.
+    void plain(std::vector<Bytes> m, uint64_t pause, std::function<void()> then) { Job j; j.out = std::move(m); j.timeout = pause; j.done = [then] (bool, const std::string&) { then(); }; jobs.push_back(std::move(j)); }
+
     // ---- these change the synth's memory
     // Stores what is playing now in a slot, under this name, and reads the slot back.
     void store(Type t, int bank, int slot, const std::string& name, Bytes expect, Done done) { jobs.push_back(storeJob(t, bank, slot, name, std::move(expect), std::move(done))); }

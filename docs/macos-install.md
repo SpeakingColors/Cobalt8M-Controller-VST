@@ -16,8 +16,8 @@ Each release also has `Cobalt8MController-v<version>.zip` with the installers fo
 Your browser marks every download as "from the internet", and that mark triggers the block. The `curl` command in Terminal does not add the mark. This worked on a Mac for another Studio 87 tool (JPurrr-8000); it is not yet tested on this one.
 1. Open Terminal (Applications, Utilities).
 2. Run this (change the version in the address if there is a newer one on the release page):
-   `curl -L -o ~/Downloads/Cobalt8MController.zip https://github.com/SpeakingColors/Cobalt8M-Controller-VST/releases/download/v0.4.3/Cobalt8MController-v0.4.3.zip`
-3. Run `cd ~/Downloads && unzip -o Cobalt8MController.zip` and then `open Cobalt8MController-v0.4.3/macos/Cobalt8MController-macOS.pkg`. The installer opens.
+   `curl -L -o ~/Downloads/Cobalt8MController.zip https://github.com/SpeakingColors/Cobalt8M-Controller-VST/releases/download/v0.4.4/Cobalt8MController-v0.4.4.zip`
+3. Run `cd ~/Downloads && unzip -o Cobalt8MController.zip` and then `open Cobalt8MController-v0.4.4/macos/Cobalt8MController-macOS.pkg`. The installer opens.
 
 **Method 2, in System Settings (if you downloaded with the browser)**
 1. Double click the .pkg. macOS blocks it. Close the message.

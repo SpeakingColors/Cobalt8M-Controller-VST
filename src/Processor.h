@@ -46,7 +46,7 @@ public:
         { const auto b = cobalt::Link::editorLeaves(); port.goodbye = juce::MidiMessage(b.data(), int(b.size())); }
         port.collect = [this] (juce::MidiBuffer& m) { collect(m); for (const auto x : m) messages.add(true, x.data, x.numBytes); };
         autoNames = autoConnect; link.onRead = [this] (const Preset& p) { got(p); };
-        link.onCurrent = [this] (const Preset& p) { if (! busyWriting) applyFromSynth(p, false); };
+        link.onCurrent = [this] (const Preset& p) { if (std::find(recent.begin(), recent.end(), p.data) != recent.end()) { synthSlot = p.bank * 100 + p.slot; return; } if (! busyWriting) applyFromSynth(p, false); };
         link.onName = [this] (int b, int s, const std::string& nm) { clicked = Library::inRange(Type::Patch, b, s) ? b * 100 + s : -1; if (! busyWriting) setShown(b, s, nm); };
         library.dir = dataDir(); if (autoConnect) { library.load(); loadSetup(); }
         startTimer(16);
@@ -65,7 +65,7 @@ public:
     void setValue(const char* id, int v) { const int i = findSlot(id); if (i < 0) return; auto* p = slots[size_t(i)].param; p->beginChangeGesture(); p->setValueNotifyingHost(p->convertTo0to1(float(juce::jlimit(p->getRange().getStart(), p->getRange().getEnd(), v)))); p->endChangeGesture(); }
 
     //============================================================================== options
-    struct Options { juce::String midiPort, soundIn; int filters = Notes | Controls | Bend | Programs; bool sendOnLoad = true, clock = false, bubbles = true; int width = 0; } options;        // width: of the window, 0 = not chosen yet
+    struct Options { juce::String midiPort, soundIn; int filters = Notes | Controls | Bend | Programs; bool sendOnLoad = true, clock = false, bubbles = true; int width = 0, control = 0; } options;        // width: of the window, 0 = not chosen yet
     struct Ui { int page = 0, bank = 0, type = 0; bool swap = false; } ui;
     void optionsChanged() { filterBits = options.filters; clockOut = options.clock; if (autoConnect) saveSetup(); updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true)); }
     void keepWidth(int w) { if (w == options.width) return; options.width = w; if (autoConnect) saveSetup(); }
@@ -86,7 +86,7 @@ public:
     juce::String firmware() const { return link.firmware; }
     void connectMidi()
     {
-        isOnline = false; helloTries = 0; helloAt = 0; link.reset(); menuChosen.clear(); fromSynth.reset(); if (options.midiPort == kThroughDaw) { port.close(); return; }
+        isOnline = false; helloTries = 0; helloAt = 0; link.reset(); menuChosen.clear(); fromSynth.reset(); searched = mute = false; synthSlot = loading = -1; if (options.midiPort == kThroughDaw) { port.close(); return; }
         port.open(options.midiPort);
     }
     void connectSound() { soundError = options.soundIn.isEmpty() ? juce::String() : sound.open(options.soundIn, sampleRate, blockSize); if (options.soundIn.isEmpty()) sound.close(); }
@@ -107,14 +107,48 @@ public:
     {
         base = p; haveBase = true;
         for (size_t b = 0; b < p.size(); ++b) if (byteSlot[b] >= 0) setSilently(size_t(byteSlot[b]), p[b]);
-        if (send) { if (direct()) link.sendPatch(p); else for (size_t b = 0; b < p.size(); ++b) if (byteSlot[b] >= 0) pending[size_t(byteSlot[b])] = slots[size_t(byteSlot[b])].param->get(); }
+        if (send) { if (direct()) play(p); else for (size_t b = 0; b < p.size(); ++b) if (byteSlot[b] >= 0) pending[size_t(byteSlot[b])] = slots[size_t(byteSlot[b])].param->get(); }
     }
-    void readSynth() { if (! direct()) return; link.readCurrent([this] (bool ok, const Preset& p, const std::string&)
+    // What plays now. Some synths do not answer that question: then the preset chosen here is read from its slot instead.
+    void readSynth(bool askAgain = true)
+    {
+        if (! direct()) return; const int want = loading; if (askAgain) mute = false; if (mute && clicked >= 0) { fromSlot(clicked); return; }
+        link.readCurrent([this, want] (bool ok, const Preset& p, const std::string&)
         {
-            if (ok) { applyFromSynth(p, true); return; }
-            if (clicked < 0) { say("The synth did not send its sound. Try again."); return; }        // but its slots can be read: take the one that was chosen here
-            const int i = clicked; link.readSlot(Type::Patch, i / 100, i % 100, [this, i] (bool ok2, const Preset& q, const std::string&) { if (ok2) { got(q); if (clicked == i) applyFromSynth(q, true); } else say("The synth did not send its sound. Try again."); });
-        }); }
+            if (! ok) { mute = true; if (clicked >= 0) fromSlot(clicked); else say("The synth does not tell what it plays. Click a preset and both will match."); return; }
+            synthSlot = p.bank * 100 + p.slot; if (want >= 0 && want == loading && synthSlot != want) { fromSlot(want); return; }       // it did not follow the preset change
+            loading = -1; applyFromSynth(p, true);
+        });
+    }
+    void fromSlot(int i)
+    {
+        link.readSlot(Type::Patch, i / 100, i % 100, [this, i] (bool ok, const Preset& q, const std::string&)
+        {
+            if (! ok) { loading = -1; say("The synth did not send its sound. Try again."); return; }
+            got(q); if (clicked != i) return; applyFromSynth(q, true); if (loading == i) insist(i, q.patch(), 0);
+        });
+    }
+    // Makes sure the chosen preset really plays, and learns on which channel the synth takes knobs and preset changes. That can be another
+    // one than the channel of the notes (with MPE on it is 1 or 16). The synth answers a sound with a copy that names the slot it is on.
+    void insist(int i, const Patch& p, int tried)
+    {
+        sent(p); link.playPatch(p, [this, i, p, tried] (int slot)
+        {
+            if (slot >= 0) synthSlot = slot; if (loading != i) return;
+            if (slot == i) { loading = -1; if (tried > 0) { setControl(trying); say("Knobs and presets go out on channel " + juce::String(trying) + ": that is where your synth listens."); } return; }
+            if (slot < 0 || searched) { loading = -1; return; }
+            const int notes = channelParam->get(), first = control > 0 ? control.load() : notes; std::vector<int> all { first }; for (int c : { notes, 1, 16 }) if (std::find(all.begin(), all.end(), c) == all.end()) all.push_back(c); for (int c = 1; c <= 16; ++c) if (std::find(all.begin(), all.end(), c) == all.end()) all.push_back(c);
+            if (tried + 1 >= int(all.size())) { searched = true; loading = -1; setControl(-1); say("The synth takes no preset changes over MIDI. The plugin sends it whole sounds instead."); return; }
+            trying = all[size_t(tried + 1)]; std::vector<cobalt::Bytes> m; for (const auto& x : ctl::programChange(trying, i / 100, i % 100)) m.emplace_back(x.b, x.b + x.len);
+            link.plain(m, 130, [this, i, p, tried] { if (loading == i) insist(i, p, tried + 1); });
+        });
+    }
+    void setControl(int c) { options.control = c == channelParam->get() ? 0 : c; control = options.control; optionsChanged(); }
+    int controlChannel() const { const int c = control.load(); return c > 0 ? c : channelParam->get(); }
+    void sent(const Patch& p) { lastSent = juce::Time::getMillisecondCounter(); recent.push_back(cobalt::patchData(p)); if (recent.size() > 600) recent.pop_front(); }
+    void play(const Patch& p) { sent(p); link.sendPatch(p); }
+    std::atomic<int> control { 0 };                                         // channel for knobs and presets. 0: the same as the notes, -1: whole sounds instead
+    int loading = -1, synthSlot = -1, trying = 0; bool mute = false, searched = false; juce::uint32 lastSent = 0; std::deque<cobalt::Bytes> recent;
     bool autoNames = false;                                                 // read unknown names without being asked
     int clicked = -1;                                                       // the patch last chosen here
     void initSound() { userPatch(initPatch, "Init"); }
@@ -156,7 +190,7 @@ public:
     void loadSlot(Type t, int bank, int slot)
     {
         if (! Library::inRange(t, bank, slot)) return;
-        if (t == Type::Patch) { clicked = bank * 100 + slot; queueProgram(bank, slot); setShown(bank, slot, library.name(t, bank, slot).toStdString()); edited = false; readAt = juce::Time::getMillisecondCounter() + 150; return; }
+        if (t == Type::Patch) { clicked = loading = bank * 100 + slot; queueProgram(bank, slot); setShown(bank, slot, library.name(t, bank, slot).toStdString()); edited = false; readAt = juce::Time::getMillisecondCounter() + 150; return; }
         if (blocked()) return;
         link.readSlot(t, bank, slot, [this, t] (bool ok, const Preset& p, const std::string& why) { if (! ok) { say("Could not read it: " + juce::String(why)); return; } got(p); link.load(p); say("Loaded " + juce::String(p.name) + "."); if (t == Type::Fx) readAt = juce::Time::getMillisecondCounter() + 200; });
     }
@@ -181,7 +215,7 @@ public:
     void storeCurrent(int bank, int slot, const juce::String& name)
     {
         if (blocked() || ! Library::inRange(Type::Patch, bank, slot)) return;
-        withSafety({ { Type::Patch, bank * 100 + slot } }, [this, bank, slot, name] { link.store(Type::Patch, bank, slot, name.toStdString(), {}, [this, bank, slot] (bool ok, const std::string& why) { finishWrite(ok, why, "Stored in " + label(bank, slot) + ".", { { Type::Patch, bank * 100 + slot } }); if (ok) { setShown(bank, slot, {}); edited = false; } }); });
+        withSafety({ { Type::Patch, bank * 100 + slot } }, [this, bank, slot, name] { Preset p; p.bank = bank; p.slot = slot; p.name = name.toStdString(); p.data = cobalt::patchData(buildPatch()); sent(buildPatch()); link.write(p, bank, slot, [this, bank, slot] (bool ok, const std::string& why) { finishWrite(ok, why, "Stored in " + label(bank, slot) + ".", { { Type::Patch, bank * 100 + slot } }); if (ok) { setShown(bank, slot, {}); edited = false; } }); });
     }
     void renameSlot(Type t, int bank, int slot, const juce::String& name)
     {
@@ -210,7 +244,7 @@ public:
         withSafety(where, [this, v, where, doneText]
         {
             const auto now = buildPatch(); startJob("Writing", int(v.size()));
-            link.writeAll(v, [this] (int d, int) { jobDone = d; return ! stopJob.load(); }, [this, now, where, doneText] (bool ok, const std::string& why) { endJob(); link.sendPatch(now); finishWrite(ok, why, doneText, where); });      // the sound that was playing comes back
+            link.writeAll(v, [this] (int d, int) { jobDone = d; return ! stopJob.load(); }, [this, now, where, doneText] (bool ok, const std::string& why) { endJob(); play(now); finishWrite(ok, why, doneText, where); });      // the sound that was playing comes back
         });
     }
     //============================================================================== the synth's own menu settings
@@ -228,7 +262,7 @@ public:
     {
         if (working() || busyWriting) { say("One moment, still busy."); return; }
         auto r = std::make_shared<juce::StringArray>(); r->add("Cobalt8M Controller check, version " + juce::String(JucePlugin_VersionString)); r->add("System: " + juce::SystemStats::getOperatingSystemName() + ", " + juce::String(wrapperType == wrapperType_Standalone ? "standalone app" : wrapperType == wrapperType_VST3 ? "VST3" : "other") + ", " + juce::PluginHostType().getHostDescription());
-        r->add("Status: " + linkText() + ", port \"" + port.name + "\", firmware " + (firmware().isEmpty() ? juce::String("not read") : firmware()) + ", channel " + juce::String(link.channel)); r->add("Ports: " + portNames().joinIntoString(" | "));
+        r->add("Status: " + linkText() + ", port \"" + port.name + "\", firmware " + (firmware().isEmpty() ? juce::String("not read") : firmware()) + ", channel " + juce::String(link.channel)); r->add("Channels: notes " + juce::String(channelParam->get()) + ", knobs and presets " + (control < 0 ? juce::String("as whole sounds") : juce::String(controlChannel())) + ". Notes sent: " + juce::String(notesOut.load()) + ". The synth is on " + (synthSlot < 0 ? juce::String("an unknown place") : label(synthSlot / 100, synthSlot % 100)) + "."); r->add("Ports: " + portNames().joinIntoString(" | "));
         if (! direct() || ! isOnline) { 
             r->add("The synth was not connected, so nothing could be read.");
             if (! direct()) { finishCheck(r, done); return; }
@@ -256,8 +290,8 @@ public:
     }
     int chan() const { return (channelParam->get() - 1) & 15; }
     void queueNote(int note, bool on, int vel = 100) { note = juce::jlimit(0, 127, note); lit[size_t(note)] = on; queueMidi((on ? 0x90 : 0x80) | chan(), note, on ? vel : 0); }
-    void queueProgram(int bank, int program) { for (const auto& r : ctl::programChange(channelParam->get(), bank, program)) queueMidi(r.b[0], r.b[1], r.len > 2 ? r.b[2] : 0); }
-    void queueCC(int cc, int v) { queueMidi(0xB0 | chan(), cc, juce::jlimit(0, 127, v)); }
+    void queueProgram(int bank, int program) { for (const auto& r : ctl::programChange(controlChannel(), bank, program)) queueMidi(r.b[0], r.b[1], r.len > 2 ? r.b[2] : 0); }
+    void queueCC(int cc, int v) { queueMidi(0xB0 | (cc == 74 ? chan() : (controlChannel() - 1) & 15), cc, juce::jlimit(0, 127, v)); }
     void queueBend(float x) { const int v = juce::jlimit(0, 16383, int(std::lround(8192 + x * 8191))); queueMidi(0xE0 | chan(), v & 127, v >> 7); }
     std::array<std::atomic<bool>, 128> lit {}; std::atomic<float> peak { 0 };
 
@@ -272,7 +306,7 @@ public:
 
     void processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuffer& midi) override
     {
-        juce::ScopedNoDenormals nd; audio.clear(); const bool straight = direct(); const int bits = filterBits.load(), channel = channelParam->get();
+        juce::ScopedNoDenormals nd; audio.clear(); const bool straight = direct(); const int bits = filterBits.load(), channel = channelParam->get(), wide = control.load();
         const double ms = 1000.0 / sampleRate, now = juce::Time::getMillisecondCounterHiRes(); juce::MidiBuffer through;
         for (const auto meta : midi)
         {
@@ -286,7 +320,7 @@ public:
             }
             else if (kind == 0xE0 || kind == 0xD0 || kind == 0xA0) { if (! (bits & Bend)) continue; }
             else if (kind == 0xC0) { if (! (bits & Programs)) continue; }
-            if (straight) { if (len <= 3 && kind != 0xF0) { juce::uint8 d[3] { raw[0], len > 1 ? raw[1] : juce::uint8(0), len > 2 ? raw[2] : juce::uint8(0) }; d[0] = juce::uint8((d[0] & 0xF0) | ((channel - 1) & 15)); port.at(now + meta.samplePosition * ms, d, len); } }
+            if (straight) { if (len <= 3 && kind != 0xF0) { juce::uint8 d[3] { raw[0], len > 1 ? raw[1] : juce::uint8(0), len > 2 ? raw[2] : juce::uint8(0) }; const bool knob = kind == 0xC0 || (kind == 0xB0 && d[1] != 74); d[0] = juce::uint8((d[0] & 0xF0) | (((knob && wide > 0 ? wide : channel) - 1) & 15)); if (kind == 0x90) ++notesOut; if (wide < 0 && kind == 0xB0 && d[1] != 0) wholeSound = true; port.at(now + meta.samplePosition * ms, d, len); } }
             else through.addEvent(raw, len, meta.samplePosition);
         }
         if (straight) midi.clear();
@@ -345,7 +379,7 @@ public:
     // tests: a make-believe synth
     void connectTest(std::function<void(const juce::MidiMessage&)> f) { options.midiPort = {}; port.openTest(std::move(f)); isOnline = false; helloTries = 0; helloAt = 0; link.reset(); }
     void pump() { timerCallback(); }
-    bool idle() const { return link.waiting() == 0 && ! working() && ! busyWriting && readAt == 0; }
+    bool idle() const { return link.waiting() == 0 && ! working() && ! busyWriting && readAt == 0 && ! wholeSound.load(); }
 
 private:
     void setSilently(size_t i, int v) { auto* p = slots[i].param; const auto r = p->getRange(); v = juce::jlimit(r.getStart(), r.getEnd(), v); silent[i] = true; if (p->get() != v) p->setValueNotifyingHost(p->convertTo0to1(float(v))); silent[i] = false; pending[i] = -1; incoming[i] = -1; }
@@ -355,13 +389,13 @@ private:
         pending[size_t(i)] = slots[size_t(i)].param->get(); movedAt[size_t(i)] = juce::Time::getMillisecondCounter() | 1; touched = true;
     }
     void parameterGestureChanged(int, bool starting) override { if (! starting) gestureEnded = true; }
-    bool nextPending(int channel, ctl::Msg* out, int& n)
+    bool nextPending(int notes, ctl::Msg* out, int& n, int knobs = 0)
     {
         const int count = int(slots.size());
         for (int k = 0; k < count; ++k)
         {
             const int i = (rotate + k) % count, v = pending[size_t(i)].load(); if (v < 0) continue; pending[size_t(i)].exchange(-1);
-            const auto& p = mapRes.params[size_t(slots[size_t(i)].map)]; rotate = (i + 1) % count;
+            const auto& p = mapRes.params[size_t(slots[size_t(i)].map)]; rotate = (i + 1) % count; const int channel = knobs > 0 && ! (p.kind == ctl::Kind::CC && p.a == 74) ? knobs : notes;
             if (p.kind == ctl::Kind::CC) { out[0] = ctl::cc(channel, p.a, v); n = 1; } else { out[0] = ctl::cc(channel, 99, p.a); out[1] = ctl::cc(channel, 98, p.b); out[2] = ctl::cc(channel, 38, v); out[3] = ctl::cc(channel, 6, p.idx); n = 4; }
             return true;
         }
@@ -372,7 +406,8 @@ private:
         { const juce::ScopedLock l(outLock);
           for (auto w : uiMidi) { const juce::uint8 b[3] { juce::uint8(w), juce::uint8(w >> 8), juce::uint8(w >> 16) }; const int kind = b[0] & 0xF0; m.addEvent(b, kind == 0xC0 || kind == 0xD0 ? 2 : 3, 0); } uiMidi.clear();
           if (! toSynth.empty()) { for (auto& b : toSynth) m.addEvent(b.data(), int(b.size()), 0); toSynth.clear(); return; } }
-        ctl::Msg out[4]; int n = 0; if (nextPending(channelParam->get(), out, n)) for (int i = 0; i < n; ++i) { const juce::uint8 b[3] { out[i].status, out[i].d1, out[i].d2 }; m.addEvent(b, 3, 0); }
+        if (control.load() < 0) { bool any = false; for (const int i : byteSlot) if (i >= 0 && pending[size_t(i)].exchange(-1) >= 0) any = true; if (any) wholeSound = true; }
+        ctl::Msg out[4]; int n = 0; if (nextPending(channelParam->get(), out, n, controlChannel())) for (int i = 0; i < n; ++i) { const juce::uint8 b[3] { out[i].status, out[i].d1, out[i].d2 }; m.addEvent(b, 3, 0); }
     }
     void receiveFromSynth(const juce::uint8* d, int len)             // MIDI thread
     {
@@ -392,6 +427,7 @@ private:
         if (touchedOnSynth != 0 && int(now - touchedOnSynth) > 600) { touchedOnSynth = 0; remember(); }      // a turn on the synth can be undone too
         std::deque<cobalt::Bytes> in; { const juce::ScopedLock l(inLock); in.swap(inbox); }
         for (auto& b : in) link.receive(b, now);
+        if (seenNotes != channelParam->get()) { if (seenNotes > 0 && control != 0) { setControl(0); searched = false; } seenNotes = channelParam->get(); }
         if (link.channel > 0 && link.channel != seenChannel) { seenChannel = link.channel; *channelParam = link.channel; }
         if (autoConnect && options.midiPort != kThroughDaw && now - portCheck > 1500)
         {
@@ -402,9 +438,11 @@ private:
         if (direct())
         {
             if (! isOnline && ! saying && (helloAt == 0 || int(now - helloAt) > (helloTries < 3 ? 900 : 4000))) { helloAt = now | 1; ++helloTries; saying = true; link.hello([this] (bool ok, const std::string&) { saying = false; if (ok) { isOnline = true; const bool greetedBefore = port.greeted.exchange(true); helloTries = 0; namesAt = 0; namesFailed = 0; if (link.taken && ! greetedBefore) say("Another editor may be connected to the synth. Close MODALapp if something is odd."); if (recall) { recall = false; sendRecall = true; } else readSynth(); } }); }
-            if (isOnline && sendRecall) { sendRecall = recall = false; link.sendPatch(buildPatch()); say("The project's sound was sent to the synth."); }
+            if (isOnline && sendRecall) { sendRecall = recall = false; play(buildPatch()); say("The project's sound was sent to the synth."); }
             if (synthMoved.exchange(false) && ! busyWriting) readAt = (now + 150) | 1;
-            if (readAt != 0 && int(now - readAt) >= 0) { readAt = 0; if (isOnline && ! busyWriting) readSynth(); }
+            if (readAt != 0 && int(now - readAt) >= 0) { readAt = 0; if (isOnline && ! busyWriting) readSynth(false); }
+            if (wholeSound.load() && ! haveBase) wholeSound = false;      // nothing known yet to build on
+            if (wholeSound.load() && isOnline && ! busyWriting && ! working() && link.waiting() == 0 && int(now - lastSent) > 40) { wholeSound = false; play(buildPatch()); }
             fillNames();
             link.tick(now);
         }
@@ -415,7 +453,7 @@ private:
     // The names nobody has read yet come in by themselves, one at a time and only while nothing else is going on.
     void fillNames()
     {
-        if (! autoNames || ! isOnline || working() || busyWriting || saying || readAt != 0 || link.waiting() > 0 || namesFailed > 2) return;
+        if (! autoNames || ! isOnline || working() || busyWriting || saying || readAt != 0 || loading >= 0 || int(juce::Time::getMillisecondCounter() - lastSent) < 250 || link.waiting() > 0 || namesFailed > 2) return;
         auto& all = library.slots[0]; while (namesAt < all.size() && all[namesAt].known) ++namesAt; if (namesAt >= all.size()) return;
         const int i = int(namesAt); link.readSlot(Type::Patch, i / 100, i % 100, [this] (bool ok, const Preset& p, const std::string&) { ++namesAt; if (! ok) { ++namesFailed; return; } namesFailed = 0; got(p); if (p.bank == shownBank && p.slot == shownSlot && shownName == "Patch " + label(p.bank, p.slot)) shownName = p.name; });
     }
@@ -500,8 +538,8 @@ private:
         const double per = sampleRate * 60.0 / (bpm * 24.0); const juce::uint8 tick = 0xF8; for (; clockPhase < samples; clockPhase += per) port.at(now + clockPhase * ms, &tick, 1); clockPhase -= samples;
     }
 
-    void writeOptions(juce::XmlElement& x) const { x.setAttribute("port", options.midiPort); x.setAttribute("sound", options.soundIn); x.setAttribute("filters", options.filters); x.setAttribute("send_on_load", options.sendOnLoad ? 1 : 0); x.setAttribute("clock", options.clock ? 1 : 0); x.setAttribute("bubbles", options.bubbles ? 1 : 0); if (options.width > 0) x.setAttribute("width", options.width); }
-    void readOptions(const juce::XmlElement& x) { options.midiPort = x.getStringAttribute("port", options.midiPort); options.soundIn = x.getStringAttribute("sound", options.soundIn); options.filters = x.getIntAttribute("filters", options.filters) & 15; options.sendOnLoad = x.getIntAttribute("send_on_load", options.sendOnLoad ? 1 : 0) != 0; options.clock = x.getIntAttribute("clock", options.clock ? 1 : 0) != 0; options.bubbles = x.getIntAttribute("bubbles", options.bubbles ? 1 : 0) != 0; options.width = juce::jlimit(0, 3600, x.getIntAttribute("width", options.width)); }
+    void writeOptions(juce::XmlElement& x) const { x.setAttribute("port", options.midiPort); x.setAttribute("sound", options.soundIn); x.setAttribute("filters", options.filters); x.setAttribute("send_on_load", options.sendOnLoad ? 1 : 0); x.setAttribute("clock", options.clock ? 1 : 0); x.setAttribute("bubbles", options.bubbles ? 1 : 0); x.setAttribute("control", options.control); if (options.width > 0) x.setAttribute("width", options.width); }
+    void readOptions(const juce::XmlElement& x) { options.midiPort = x.getStringAttribute("port", options.midiPort); options.control = juce::jlimit(-1, 16, x.getIntAttribute("control", options.control)); control = options.control; seenNotes = -1; options.soundIn = x.getStringAttribute("sound", options.soundIn); options.filters = x.getIntAttribute("filters", options.filters) & 15; options.sendOnLoad = x.getIntAttribute("send_on_load", options.sendOnLoad ? 1 : 0) != 0; options.clock = x.getIntAttribute("clock", options.clock ? 1 : 0) != 0; options.bubbles = x.getIntAttribute("bubbles", options.bubbles ? 1 : 0) != 0; options.width = juce::jlimit(0, 3600, x.getIntAttribute("width", options.width)); }
     juce::File setupFile() const { return dataDir().getChildFile("my-setup.xml"); }
     void saveSetup() { juce::XmlElement x("COBALTSETUP"); writeOptions(x); x.setAttribute("channel", channelParam->get()); dataDir().createDirectory(); x.writeTo(setupFile()); }
     void loadSetup() { if (auto x = juce::parseXML(setupFile())) if (x->hasTagName("COBALTSETUP")) { readOptions(*x); *channelParam = juce::jlimit(1, 16, x->getIntAttribute("channel", 1)); filterBits = options.filters; clockOut = options.clock; soundAgain = options.soundIn.isNotEmpty(); } }
@@ -510,9 +548,9 @@ private:
     double sampleRate = 48000.0, clockPhase = 0; int blockSize = 512; int64_t clock = 0; bool autoConnect = true;
     juce::AbstractFifo fifo { 256 }; std::array<uint32_t, 256> ring {};
     std::unique_ptr<std::atomic<int>[]> pending, incoming; std::unique_ptr<std::atomic<juce::uint32>[]> movedAt; std::unique_ptr<std::atomic<bool>[]> silent; std::vector<int> byMap; std::array<int, cobalt::kPatchBytes> byteSlot {}; int rotate = 0;
-    std::atomic<int> filterBits { 15 }; std::atomic<bool> clockOut { false }, touched { false }, gestureEnded { false }, synthMoved { false };
+    std::atomic<int> filterBits { 15 }; std::atomic<bool> clockOut { false }, touched { false }, gestureEnded { false }, synthMoved { false }, wholeSound { false }; std::atomic<int> notesOut { 0 };
     juce::CriticalSection outLock, inLock; std::vector<cobalt::Bytes> toSynth; std::vector<uint32_t> uiMidi; std::deque<cobalt::Bytes> inbox;
     Patch base {}, initPatch {}, ab[2] {}; bool haveBase = false; std::vector<Patch> history; size_t historyAt = 0; juce::uint32 touchedOnSynth = 0;
-    bool isOnline = false, saying = false, recall = false, sendRecall = false, busyWriting = false, again = false, soundAgain = false, libraryDirty = false; int helloTries = 0, seenChannel = 0, soundRetry = 0; juce::uint32 helloAt = 0, readAt = 0, portCheck = 0, librarySaved = 0; juce::File lastSafety;
+    bool isOnline = false, saying = false, recall = false, sendRecall = false, busyWriting = false, again = false, soundAgain = false, libraryDirty = false; int helloTries = 0, seenNotes = -1, seenChannel = 0, soundRetry = 0; juce::uint32 helloAt = 0, readAt = 0, portCheck = 0, librarySaved = 0; juce::File lastSafety;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(CtlProcessor)
 };

@@ -12,7 +12,7 @@ struct Rig
     SimCobalt sim; juce::CriticalSection lock; std::deque<cobalt::Bytes> back; std::vector<juce::MidiMessage> shorts; CtlProcessor proc { false };
     Rig(bool connect = true) { sim.strict = true; proc.prepareToPlay(48000, 256); if (connect) plug(); }
     ~Rig() { proc.port.close(); }
-    void plug() { proc.connectTest([this] (const juce::MidiMessage& m) { const juce::ScopedLock l(lock); if (! m.isSysEx()) { shorts.push_back(m); if (m.isProgramChange()) sim.edit[0] = sim.mem[0][bank * 100 + m.getProgramChangeNumber()]; if (m.isController() && m.getControllerNumber() == 0) bank = m.getControllerValue(); return; } const auto* d = m.getRawData(); sim.in(cobalt::Bytes(d, d + m.getRawDataSize())); while (! sim.out.empty()) { back.push_back(sim.out.front()); sim.out.pop_front(); } }); }
+    void plug() { proc.connectTest([this] (const juce::MidiMessage& m) { const juce::ScopedLock l(lock); if (! m.isSysEx()) { shorts.push_back(m); if (sim.listen != 0 && m.getChannel() != sim.listen) return; if (m.isProgramChange()) { sim.onSlot = bank * 100 + m.getProgramChangeNumber(); sim.edit[0] = sim.mem[0][sim.onSlot]; } if (m.isController() && m.getControllerNumber() == 0) bank = m.getControllerValue(); if (m.isController() && m.getControllerNumber() == 34) sim.edit[0].data[24] = juce::uint8(m.getControllerValue()); return; } const auto* d = m.getRawData(); sim.in(cobalt::Bytes(d, d + m.getRawDataSize())); while (! sim.out.empty()) { back.push_back(sim.out.front()); sim.out.pop_front(); } }); }
     int bank = 0;
     void run(int ms) { const auto end = juce::Time::getMillisecondCounter() + juce::uint32(ms); while (juce::Time::getMillisecondCounter() < end) { std::deque<cobalt::Bytes> q; { const juce::ScopedLock l(lock); q.swap(back); } for (auto& b : q) proc.port.receive(juce::MidiMessage(b.data(), int(b.size()))); proc.pump(); juce::Thread::sleep(1); } }
     bool settle(int max = 60000) { run(60); for (int i = 0; i < max / 20 && ! proc.idle(); ++i) run(20); run(40); return proc.idle(); }
@@ -93,6 +93,20 @@ static void names()
 {
     {   // the names come by themselves, and a click still works meanwhile
         Rig r; r.proc.autoNames = true; for (int i = 0; i < 300 && r.proc.library.knownCount(Type::Patch) < 5; ++i) r.run(5); const int some = r.proc.library.knownCount(Type::Patch); CHECK(some > 3 && some < 500 && ! r.proc.working()); r.proc.loadSlot(Type::Patch, 3, 21); r.run(500); CHECK(r.proc.shownName == "P3-21" && r.proc.shownBank == 3); for (int i = 0; i < 400 && r.proc.library.knownCount(Type::Patch) < 500; ++i) r.run(50); CHECK(r.proc.library.knownCount(Type::Patch) == 500 && r.sim.writes == 0); r.proc.autoNames = false;
+    }
+    for (int where : { 1, 16, 5 })
+    {   // his real unit: notes on 8, silent about its sound, and deaf to knobs and presets on 8
+        Rig r; r.sim.mute = true; r.sim.menu.clear(); r.sim.listen = where; r.sim.onSlot = 344; *r.proc.channelParam = 8; r.run(1500); CHECK(r.proc.online() && r.proc.controlChannel() == 8); r.sim.mem[0][28].data[24] = 41;
+        r.proc.loadSlot(Type::Patch, 0, 28); r.run(5200); CHECK(r.sim.onSlot == 28 && r.sim.edit[0].data == r.sim.mem[0][28].data && r.proc.controlChannel() == where && r.proc.shownName == "P0-28"); CHECK(r.proc.message.contains("channel " + juce::String(where)));
+        r.proc.setValue("cc_34", 99); r.run(60); CHECK(r.sim.edit[0].data[24] == 99); r.took(); r.proc.loadSlot(Type::Patch, 0, 30); r.run(700); CHECK(r.sim.onSlot == 30 && r.proc.shownName == "P0-30" && r.sim.edit[0].data == r.sim.mem[0][30].data); auto v = r.took(); CHECK(has(v, 0xC0 | (where - 1), 30, -1) && ! has(v, 0xC7, 30, -1));
+        juce::AudioBuffer<float> a(2, 256); juce::MidiBuffer in; in.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100), 0); in.addEvent(juce::MidiMessage::controllerEvent(1, 34, 12), 1); r.proc.processBlock(a, in); r.run(60); v = r.took(); CHECK(has(v, 0x97, 60, 100) && has(v, 0xB0 | (where - 1), 34, 12));      // notes stay on 8
+        r.proc.setValue("cc_34", 77); r.run(60); r.proc.storeCurrent(2, 2, "Mine"); CHECK(r.settle()); CHECK(r.sim.mem[0][202].name == "Mine" && r.sim.mem[0][202].data[24] == 77);
+        juce::MemoryBlock keep; r.proc.getStateInformation(keep); CtlProcessor q(false); q.setStateInformation(keep.getData(), int(keep.getSize())); q.pump(); q.pump(); CHECK(q.controlChannel() == where);
+        *r.proc.channelParam = 3; r.run(40); CHECK(r.proc.controlChannel() == 3);
+    }
+    {   // a synth that takes neither on any channel gets whole sounds
+        Rig r; r.sim.mute = true; r.sim.listen = 99; r.sim.onSlot = 344; r.run(1500); r.proc.loadSlot(Type::Patch, 1, 7); r.run(7000); CHECK(r.sim.edit[0].data == r.sim.mem[0][107].data && r.proc.control == -1 && r.proc.shownName == "P1-7"); r.sim.seen.clear(); for (int i = 0; i <= 50; ++i) { r.proc.setValue("cc_34", 40 + i); r.run(4); } r.run(150); CHECK(r.sim.edit[0].data[24] == 90); int n = 0; for (auto& m : r.sim.seen) n += m[5] == 2; CHECK(n >= 2 && n <= 9);
+        r.proc.storeCurrent(2, 3, "Whole"); CHECK(r.settle()); CHECK(r.sim.mem[0][203].data[24] == 90 && r.sim.mem[0][203].name == "Whole"); CHECK(r.proc.idle());
     }
     {   // a synth that never says what is playing: the preset chosen here is read from its place
         Rig r; r.sim.mute = true; r.run(1500); CHECK(r.proc.online()); r.sim.mem[0][413].data[24] = 55; r.sim.mem[0][413].name = "Drive"; r.proc.loadSlot(Type::Patch, 4, 13); r.run(1600); CHECK(r.proc.value("cc_34") == 55 && r.proc.shownName == "Drive" && ! r.proc.edited);
