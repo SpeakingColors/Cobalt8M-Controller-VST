@@ -41,7 +41,7 @@ static void connection()
     // load from here
     r.took(); r.proc.loadSlot(Type::Patch, 3, 12); r.run(250); r.settle(); CHECK(r.proc.shownName == "P3-12" && r.proc.buildPatch() == r.sim.mem[0][312].patch()); { auto v = r.took(); CHECK(has(v, 0xB0, 0, 3) && has(v, 0xC0, 12, -1)); }
     // unplugged and back
-    r.sim.dead = true; r.proc.readSynth(); r.run(1100); CHECK(r.proc.message.contains("did not send"));
+    r.sim.dead = true; r.proc.readSynth(); r.run(2800); CHECK(r.proc.message.contains("did not send"));
 }
 static void sounds()
 {
@@ -88,6 +88,15 @@ static void report()
     }
     CtlProcessor p(false); bool made = false; p.checkSynth([&] (juce::File x) { made = x.loadFileAsString().contains("not connected"); }); CHECK(made);
     CHECK(! t.contains(juce::File::getSpecialLocation(juce::File::userHomeDirectory).getFullPathName() + "/"));
+}
+static void names()
+{
+    {   // the names come by themselves, and a click still works meanwhile
+        Rig r; r.proc.autoNames = true; for (int i = 0; i < 300 && r.proc.library.knownCount(Type::Patch) < 5; ++i) r.run(5); const int some = r.proc.library.knownCount(Type::Patch); CHECK(some > 3 && some < 500 && ! r.proc.working()); r.proc.loadSlot(Type::Patch, 3, 21); r.run(500); CHECK(r.proc.shownName == "P3-21" && r.proc.shownBank == 3); for (int i = 0; i < 400 && r.proc.library.knownCount(Type::Patch) < 500; ++i) r.run(50); CHECK(r.proc.library.knownCount(Type::Patch) == 500 && r.sim.writes == 0); r.proc.autoNames = false;
+    }
+    {   // a synth that never says what is playing: the preset chosen here is read from its place
+        Rig r; r.sim.mute = true; r.run(1500); CHECK(r.proc.online()); r.sim.mem[0][413].data[24] = 55; r.sim.mem[0][413].name = "Drive"; r.proc.loadSlot(Type::Patch, 4, 13); r.run(1600); CHECK(r.proc.value("cc_34") == 55 && r.proc.shownName == "Drive" && ! r.proc.edited);
+    }
 }
 static void throughDaw()
 {
@@ -145,6 +154,6 @@ static void window()
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui; CtlProcessor::dataOverride() = juce::File::createTempFile("cobalt-test"); std::setvbuf(stdout, nullptr, _IONBF, 0);
-    for (auto [n, f] : std::initializer_list<std::pair<const char*, void (*)()>> { { "connection", connection }, { "sounds", sounds }, { "library", libraryChecks }, { "report", report }, { "through the DAW", throughDaw }, { "timing", timing }, { "states", states }, { "window", window } }) { const int b = fails; f(); std::printf("%s: %s\n", n, fails == b ? "ok" : "FAILED"); }
+    for (auto [n, f] : std::initializer_list<std::pair<const char*, void (*)()>> { { "connection", connection }, { "sounds", sounds }, { "library", libraryChecks }, { "report", report }, { "names", names }, { "through the DAW", throughDaw }, { "timing", timing }, { "states", states }, { "window", window } }) { const int b = fails; f(); std::printf("%s: %s\n", n, fails == b ? "ok" : "FAILED"); }
     CtlProcessor::dataOverride().deleteRecursively(); if (fails) std::printf("%d of %d plugin checks failed\n", fails, checks); else std::printf("all %d plugin checks passed\n", checks); return fails ? 1 : 0;
 }

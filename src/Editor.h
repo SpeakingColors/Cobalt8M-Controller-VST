@@ -343,7 +343,6 @@ private:
     {
         const float x0 = 358, y0 = 648, cw = 251, rh = 23.2f; const bool some = proc.library.knownCount(t) > 0, asking = page() == 0 && (search.getText().trim().isNotEmpty() || ! tagFilter.isEmpty());
         std::vector<int> list; if (asking) { for (int i = 0; i < Library::kCount[int(t)] && list.size() < 100; ++i) { auto& s = proc.library.slots[int(t)][size_t(i)]; if (s.known && shows(s)) list.push_back(i); } } else for (int i = 0; i < 100; ++i) list.push_back(bank * 100 + i);
-        if (! some || (asking && list.empty())) { label(asking && some ? "Nothing found." : proc.online() ? "Click \"Read names from the synth\" on the left. It takes a few seconds and changes nothing." : "Connect the Cobalt8M to see its names. Clicking a number already works.", x0 + 30, 1100, 1180, 13, C::dim); }
         for (size_t n = 0; n < list.size(); ++n)
         {
             const int i = list[n], b = i / 100, s = i % 100; auto& sl = proc.library.slots[int(t)][size_t(i)]; const Rectangle<float> r(x0 + cw * float(n / 20), y0 + rh * float(n % 20), cw, rh); const bool now = t == Type::Patch && b == proc.shownBank && s == proc.shownSlot, over = r.contains(hover) && ! menuOpen();
@@ -352,8 +351,10 @@ private:
             auto& h = hit(r, "slot " + String(i), sl.tags.isEmpty() ? String("Click to load. Right click for more. Drag onto another place to copy or swap.") : "Tags: " + sl.tags.joinIntoString(", ") + ". Right click to change them."); h.click = [this, t, b, s] { proc.loadSlot(t, b, s); }; h.right = [this, t, i, r] { slotMenu(t, i, r); }; h.press = [this, i] (Point<float>) { pressed = i; }; h.move = [this] (Point<float>) { if (moved) dragFrom = pressed; };
             h.release = [this, t] (Point<float> p) { if (dragFrom < 0) return; auto* o = hitAt(p); const int from = dragFrom, to = o != nullptr && o->name.startsWith("slot ") ? o->name.substring(5).getIntValue() : -1; if (to < 0 || to == from) return; const auto A = nameOf(t, from), B = nameOf(t, to); const bool sw = proc.ui.swap; ask(sw ? "Swap these two?" : "Copy over this preset?", sw ? A + "\nand\n" + B + "\nchange places in the synth. A copy of both is kept first." : A + "\nreplaces\n" + B + "\nin the synth. A copy of the old one is kept first.", sw ? "Swap" : "Replace", [this, t, from, to, sw] (String) { proc.copySlot(t, from, to, sw); }); };
         }
+        if (asking && list.empty()) gridNote(some ? "Nothing found." : "No names have been read yet."); else if (! some && ! proc.online()) gridNote("Connect the Cobalt8M to see its names.");
     }
     int pressed = -1;
+    void gridNote(const String& s) { box(785, 862, 400, 36, C::black, 18); label(s, 793, 872, 384, 13, C::text, Justification::centred); }
     String nameOf(Type t, int i) { const auto n = proc.library.name(t, i / 100, i % 100); return CtlProcessor::label(i / 100, i % 100) + "  " + (n.isEmpty() ? String("(name not read yet)") : n); }
     void slotMenu(Type t, int i, Rectangle<float> r)
     {

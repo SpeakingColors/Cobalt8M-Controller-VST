@@ -3,6 +3,7 @@
 // only when the user asks, and what was stored is read back before it is called done.
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -39,8 +40,9 @@ inline std::string cleanName(const std::string& s)           // plain printable 
 }
 inline Bytes nameBytes(const std::string& s) { const auto c = cleanName(s); return Bytes(c.begin(), c.end()); }
 
-// A sequence travels as two messages: its number says which part it is, where other presets say their bank.
-constexpr size_t kSeqPart[2] { 3512, 608 }; constexpr size_t kSeqBytes = kSeqPart[0] + kSeqPart[1];
+// A sequence travels in two parts: the number after the command says which part it is, where other presets say their bank. The synth
+// sends each part in pieces of 200 bytes (seen on a real unit); in a file a part is one message.
+constexpr size_t kSeqPart[2] { 3512, 608 }; constexpr size_t kSeqBytes = kSeqPart[0] + kSeqPart[1], kSeqPiece = 200;
 
 // One preset: what the synth sent, unchanged, and its name.
 struct Preset
@@ -52,6 +54,11 @@ struct Preset
         std::vector<Bytes> v; const bool seq = type == Type::Sequence; auto from = data.begin(); if (! valid()) return v;
         for (int part = 0; part < (seq ? 2 : 1); ++part) { const auto to = seq ? from + long(kSeqPart[part]) : data.end(); Bytes b { uint8_t(seq ? part : bank), uint8_t(slot) }; b.insert(b.end(), from, to); v.push_back(frame(cmdFor(type).data, b)); from = to; }
         return v;
+    }
+    std::vector<Bytes> pieces() const                        // the same, the way the synth sends it
+    {
+        if (type != Type::Sequence) return messages();
+        std::vector<Bytes> v; for (auto& m : messages()) for (size_t at = 8; at + 1 < m.size(); at += kSeqPiece) { Bytes b { m[6], m[7] }; b.insert(b.end(), m.begin() + long(at), m.begin() + long(std::min(at + kSeqPiece, m.size() - 1))); v.push_back(frame(m[5], b)); } return v;
     }
     Bytes nameMessage() const { Bytes b { uint8_t(bank), uint8_t(slot), 0 }; const auto n = nameBytes(name); b.insert(b.end(), n.begin(), n.end()); return frame(cmdFor(type).name, b); }
     Patch patch() const { Patch p {}; for (size_t i = 0; i < p.size() && i < data.size(); ++i) p[i] = data[i]; return p; }
@@ -65,7 +72,7 @@ inline bool readName(const Bytes& m, int& bank, int& slot, std::string& name)   
 {
     if (m.size() < 10) return false; bank = m[6]; slot = m[7]; name = cleanName(std::string(m.begin() + 9, m.end() - 1)); return true;
 }
-inline bool half(const FileResult& r) { return ! r.presets.empty() && ! r.presets.back().valid(); }       // a sequence of which the second part has not come yet
+inline bool half(const FileResult& r) { return ! r.presets.empty() && ! r.presets.back().valid(); }       // a sequence of which not everything has come yet
 inline FileResult readFile(const Bytes& b)
 {
     FileResult r; size_t i = 0; if (b.empty()) { r.error = "The file is empty."; return r; }
@@ -82,9 +89,9 @@ inline FileResult readFile(const Bytes& b)
             const auto c = cmdFor(t);
             if (t == Type::Sequence && m[5] == c.data && m.size() > 9)
             {
-                auto* last = r.presets.empty() ? nullptr : &r.presets.back(); const bool second = m[6] == 1;
-                if (m[6] > 1 || m.size() != kSeqPart[m[6]] + 9 || (second && (last == nullptr || last->type != t || last->slot != m[7] || last->data.size() != kSeqPart[0])) || (! second && half(r))) { r.error = "A sequence in the file is not complete."; r.presets.clear(); return r; }
-                if (second) { last->data.insert(last->data.end(), m.begin() + 8, m.end() - 1); continue; }
+                const bool more = half(r) && r.presets.back().type == t; auto* last = more ? &r.presets.back() : nullptr; const size_t have = more ? last->data.size() : 0, n = m.size() - 9, room = have < kSeqPart[0] ? kSeqPart[0] - have : kSeqBytes - have;
+                if (m[6] != (have < kSeqPart[0] ? 0 : 1) || n > room || (more && last->slot != m[7])) { r.error = "A sequence in the file is not complete."; r.presets.clear(); return r; }
+                if (more) { last->data.insert(last->data.end(), m.begin() + 8, m.end() - 1); continue; }
                 Preset p; p.type = t; p.slot = m[7]; p.data.assign(m.begin() + 8, m.end() - 1); if (es == p.slot && eb >= 0 && et == t) { p.name = early; p.bank = eb; } eb = -1; r.presets.push_back(std::move(p));
             }
             else if (m[5] == c.data && m.size() > 9)
@@ -124,21 +131,23 @@ public:
     bool answered() const { return heard; }
 
     // First contact. "Who is there?" goes to a general address (64), not to the Cobalt's own: a Cobalt8 answers with 01 02, its session
-    // and one more byte. Then it is told that an editor is connected, and before the port closes, that the editor leaves. (Commands 09
+    // and one more byte. Then it is given a session number (7E): only then does it send the sound now playing and its own settings. Before
+    // the port closes the number goes back to 0. (Versions up to 0.4.2 sent 0 at the start, which told the synth that nobody was there.) (Commands 09
     // and 0A sent TO the synth would change it, so they are never sent; the synth uses them to tell its firmware and MIDI channel.)
     static Bytes whoIsThere() { return { 0xF0, 0x00, 0x21, 0x07, 0x64, 0x01, 0x01, 0xF7 }; }
-    static Bytes editorHere() { return frame(0x01, { 0x04, 0x00 }); }
-    static Bytes editorLeaves() { return frame(0x01, { 0x04, 0x01 }); }
+    static Bytes editorHere() { return frame(0x01, { 0x04, 0x7E }); }
+    static Bytes editorLeaves() { return frame(0x01, { 0x04, 0x00 }); }
     static bool isHere(const Bytes& m) { return m.size() >= 9 && m[5] == 0x01 && m[6] == 0x02; }
     bool taken = false;                                                     // another editor seems to have the synth
     void hello(Done done)
     {
-        heard = false; Job j; j.out = { whoIsThere() }; j.timeout = 700;
-        j.onMsg = [this] (const Bytes& m) { if (! isHere(m)) return Step::Ignore; taken = m[7] != 0 && m[7] != 0x7F; return Step::Finished; };
-        j.done = [this, done] (bool, const std::string&)
+        heard = false; Job j; j.out = { whoIsThere() }; j.timeout = 700; auto old = std::make_shared<bool>(false);
+        j.onMsg = [this, old] (const Bytes& m) { if (! isHere(m)) return Step::Ignore; *old = m[7] != 0 && m[7] != 0x7F; taken = m[7] == 0x7E; return Step::Finished; };
+        j.done = [this, done, old] (bool, const std::string&)
         {
             if (! heard) { if (done) done(false, "no answer"); return; }
-            Job k; k.out = { editorHere() }; k.timeout = 120; k.done = [done] (bool, const std::string&) { if (done) done(true, ""); }; jobs.push_front(std::move(k));
+            Job k; if (*old) k.out.push_back(editorLeaves()); k.out.push_back(editorHere()); k.timeout = 120;      // an old session that was never closed is closed first
+            k.done = [done] (bool, const std::string&) { if (done) done(true, ""); }; jobs.push_front(std::move(k));
         };
         jobs.push_back(std::move(j));
     }
@@ -170,6 +179,9 @@ public:
     {
         auto all = std::make_shared<std::vector<Preset>>(); rangeStep(t, std::make_shared<std::vector<std::pair<int, int>>>(std::move(slots)), 0, all, std::move(progress), std::move(cb));
     }
+    std::function<void(const Preset&)> onRead;                              // every preset of a readRange, as it comes
+    // Puts a preset in the synth's edit memory without storing it.
+    void load(const Preset& p) { for (auto& j : sendJobs(p.pieces())) jobs.push_back(std::move(j)); }
     // Plays a patch without storing it.
     void sendPatch(const Patch& p) { Job j; Bytes b { 0, 0 }; const auto d = patchData(p); b.insert(b.end(), d.begin(), d.end()); j.out = { frame(0x02, b) }; j.timeout = 0; jobs.push_back(std::move(j)); }
 
@@ -190,9 +202,17 @@ public:
     {
         if (! p.valid() || ! okSlot(bank, slot)) { done(false, "not a valid preset"); return; }
         Preset q = p; q.bank = bank; q.slot = slot; if (cleanName(q.name).empty()) q.name = "Untitled";
-        Job j; j.out = q.messages(); j.timeout = q.type == Type::Sequence ? 600 : 150;                                         // time to take it in
-        j.done = [this, q, done] (bool, const std::string&) { jobs.push_front(storeJob(q.type, q.bank, q.slot, q.name, q.data, done)); };
-        jobs.push_back(std::move(j));
+        const bool seq = q.type == Type::Sequence;
+        // A sequence goes back the way it came, in pieces. It is read back; if it did not arrive whole, it is sent once more in its two parts.
+        auto last = [this, q, done, seq] (bool ok, const std::string& why)
+        {
+            if (ok || ! seq) { done(ok, why); return; }
+            auto again = sendJobs(q.messages()); again.back().timeout = 600; again.back().done = [this, q, done] (bool, const std::string&) { jobs.push_front(storeJob(q.type, q.bank, q.slot, q.name, q.data, done)); };
+            for (auto j = again.rbegin(); j != again.rend(); ++j) jobs.push_front(std::move(*j));
+        };
+        auto v = sendJobs(q.pieces()); v.back().timeout = seq ? 600 : 150;                                                      // time to take it in
+        v.back().done = [this, q, last] (bool, const std::string&) { jobs.push_front(storeJob(q.type, q.bank, q.slot, q.name, q.data, last)); };
+        for (auto& j : v) jobs.push_back(std::move(j));
     }
     void writeAll(std::vector<Preset> v, std::function<bool(int, int)> progress, Done done) { writeStep(std::make_shared<std::vector<Preset>>(std::move(v)), 0, std::move(progress), std::move(done)); }
 
@@ -226,23 +246,25 @@ public:
 private:
     enum class Step { Ignore, Used, Finished };
     struct Job { std::vector<Bytes> out; uint64_t timeout = 1000, deadline = 0; bool sent = false; std::function<Step(const Bytes&)> onMsg; Done done; };
+    static std::vector<Job> sendJobs(const std::vector<Bytes>& m) { std::vector<Job> v; for (auto& b : m) { Job j; j.out = { b }; j.timeout = m.size() > 1 ? 22 : 0; v.push_back(std::move(j)); } return v; }      // the synth itself leaves about 20 ms between pieces
     static bool okSlot(int b, int s) { return b >= 0 && b < kBanks && s >= 0 && s < kSlots; }
     void finish(bool ok, const std::string& why) { auto d = std::move(jobs.front().done); jobs.pop_front(); if (d) d(ok, why); }
 
-    // A preset comes as its data (a sequence: in two parts) and its name, in any order. bank -1: whatever slot it says.
-    enum Part { Data = 1, Name = 2, Second = 4, Odd = 8 };
+    // A preset comes as its data (a sequence: in many pieces) and its name, in any order. bank -1: whatever slot it says.
+    enum Part { Data = 1, Name = 2, Second = 4, Odd = 8, Some = 16 };
     static bool whole(int got, Type t) { return (got & Data) && (t != Type::Sequence || (got & Second)); }
-    static std::string why(int got) { return got & Odd ? "the synth answered in a way this version does not know" : got & (Data | Second) ? "only a part of it came" : "no answer"; }
+    static std::string why(int got) { return got & Odd ? "the synth answered in a way this version does not know" : got & (Data | Second | Some) ? "only a part of it came" : "no answer"; }
     static void collect(Job& j, Type t, std::shared_ptr<Preset> p, std::shared_ptr<int> got, int bank, int slot)
     {
-        const auto c = cmdFor(t); p->type = t; p->bank = std::max(0, bank); p->slot = std::max(0, slot); if (t == Type::Sequence) p->data.assign(kSeqBytes, 0);
-        j.onMsg = [c, t, p, got, bank, slot] (const Bytes& m)
+        const auto c = cmdFor(t); p->type = t; p->bank = std::max(0, bank); p->slot = std::max(0, slot); auto part = std::make_shared<std::array<Bytes, 2>>();
+        j.onMsg = [c, t, p, got, bank, slot, part] (const Bytes& m)
         {
             if ((m[5] != c.data && m[5] != c.name) || m.size() < 9) return Step::Ignore;
             if (m[5] == c.data && t == Type::Sequence)
             {
-                const int part = m[6]; if (part > 1 || m.size() != kSeqPart[part] + 9 || (slot >= 0 && m[7] != slot)) { *got |= Odd; return Step::Ignore; }
-                std::copy(m.begin() + 8, m.end() - 1, p->data.begin() + long(part ? kSeqPart[0] : 0)); *got |= part ? Second : Data;
+                const size_t k = m[6]; if (k > 1 || (slot >= 0 && m[7] != slot) || (*part)[k].size() + m.size() - 9 > kSeqPart[k]) { *got |= Odd; return Step::Ignore; }
+                auto& to = (*part)[k]; to.insert(to.end(), m.begin() + 8, m.end() - 1); *got |= Some; if (to.size() == kSeqPart[k]) *got |= k ? Second : Data;
+                if (whole(*got, t)) { p->data = (*part)[0]; p->data.insert(p->data.end(), (*part)[1].begin(), (*part)[1].end()); }
             }
             else if (bank >= 0 && (m[6] != bank || m[7] != slot)) { *got |= Odd; return Step::Ignore; }
             else if (m[5] == c.data) { Preset q = *p; q.data.assign(m.begin() + 8, m.end() - 1); if (! q.valid()) { *got |= Odd; return Step::Ignore; } p->data = q.data; if (! (*got & Name)) { p->bank = m[6]; p->slot = m[7]; } *got |= Data; }
@@ -283,7 +305,7 @@ private:
         jobs.push_back(readJob(t, (*s)[i].first, (*s)[i].second, [this, t, s, i, all, progress, cb] (bool ok, const Preset& p, const std::string& why)
         {
             if (! ok) { cb(false, *all, "slot " + std::to_string((*s)[i].first) + "-" + std::to_string((*s)[i].second) + ": " + why); return; }
-            all->push_back(p); rangeStep(t, s, i + 1, all, progress, cb);
+            all->push_back(p); if (onRead) onRead(p); rangeStep(t, s, i + 1, all, progress, cb);
         }));
     }
     void writeStep(std::shared_ptr<std::vector<Preset>> v, size_t i, std::function<bool(int, int)> progress, Done done)

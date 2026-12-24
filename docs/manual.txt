@@ -5,7 +5,7 @@ Cobalt8M Controller puts your Modal Cobalt8M inside your DAW. Every part of a pa
 - Connect the Cobalt8M with its USB cable and turn it on. Close other programs that use it (on Windows only one program can use a MIDI port).
 - Put Cobalt8M Controller on an instrument track. The plugin finds the synth by itself: the light at the top turns green and the sound now in the synth appears.
 - Play notes on the track, or click the keys on the Keyboard page.
-- On the Preset Manager page click "Read names from the synth" once. Reading changes nothing. The names stay on this computer for next time.
+- The names of the 500 patches come in by themselves the first time, in about a minute. Reading changes nothing. They stay on this computer for next time; "Read names from the synth" reads them again.
 - Before you store anything for the first time: "Backup everything to a file".
 
 # Hearing the synth on the track

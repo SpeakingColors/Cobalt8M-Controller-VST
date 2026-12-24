@@ -45,8 +45,9 @@ public:
         port.onReceive = [this] (const juce::uint8* d, int len) { receiveFromSynth(d, len); };
         { const auto b = cobalt::Link::editorLeaves(); port.goodbye = juce::MidiMessage(b.data(), int(b.size())); }
         port.collect = [this] (juce::MidiBuffer& m) { collect(m); for (const auto x : m) messages.add(true, x.data, x.numBytes); };
+        autoNames = autoConnect; link.onRead = [this] (const Preset& p) { got(p); };
         link.onCurrent = [this] (const Preset& p) { if (! busyWriting) applyFromSynth(p, false); };
-        link.onName = [this] (int b, int s, const std::string& nm) { if (! busyWriting) setShown(b, s, nm); };
+        link.onName = [this] (int b, int s, const std::string& nm) { clicked = Library::inRange(Type::Patch, b, s) ? b * 100 + s : -1; if (! busyWriting) setShown(b, s, nm); };
         library.dir = dataDir(); if (autoConnect) { library.load(); loadSetup(); }
         startTimer(16);
     }
@@ -108,7 +109,14 @@ public:
         for (size_t b = 0; b < p.size(); ++b) if (byteSlot[b] >= 0) setSilently(size_t(byteSlot[b]), p[b]);
         if (send) { if (direct()) link.sendPatch(p); else for (size_t b = 0; b < p.size(); ++b) if (byteSlot[b] >= 0) pending[size_t(byteSlot[b])] = slots[size_t(byteSlot[b])].param->get(); }
     }
-    void readSynth() { if (! direct()) return; link.readCurrent([this] (bool ok, const Preset& p, const std::string&) { if (ok) applyFromSynth(p, true); else say("The synth did not send its sound. Try again."); }); }
+    void readSynth() { if (! direct()) return; link.readCurrent([this] (bool ok, const Preset& p, const std::string&)
+        {
+            if (ok) { applyFromSynth(p, true); return; }
+            if (clicked < 0) { say("The synth did not send its sound. Try again."); return; }        // but its slots can be read: take the one that was chosen here
+            const int i = clicked; link.readSlot(Type::Patch, i / 100, i % 100, [this, i] (bool ok2, const Preset& q, const std::string&) { if (ok2) { got(q); if (clicked == i) applyFromSynth(q, true); } else say("The synth did not send its sound. Try again."); });
+        }); }
+    bool autoNames = false;                                                 // read unknown names without being asked
+    int clicked = -1;                                                       // the patch last chosen here
     void initSound() { userPatch(initPatch, "Init"); }
     void randomSound() { userPatch(randomPatch(), "Random"); }
     void userPatch(const Patch& p, const juce::String& name) { applyPatch(p, true); shownName = name; edited = true; remember(); }
@@ -148,9 +156,9 @@ public:
     void loadSlot(Type t, int bank, int slot)
     {
         if (! Library::inRange(t, bank, slot)) return;
-        if (t == Type::Patch) { queueProgram(bank, slot); setShown(bank, slot, library.name(t, bank, slot).toStdString()); edited = false; readAt = juce::Time::getMillisecondCounter() + 150; return; }
+        if (t == Type::Patch) { clicked = bank * 100 + slot; queueProgram(bank, slot); setShown(bank, slot, library.name(t, bank, slot).toStdString()); edited = false; readAt = juce::Time::getMillisecondCounter() + 150; return; }
         if (blocked()) return;
-        link.readSlot(t, bank, slot, [this, t] (bool ok, const Preset& p, const std::string& why) { if (! ok) { say("Could not read it: " + juce::String(why)); return; } got(p); { const juce::ScopedLock l(outLock); for (auto& m : p.messages()) toSynth.push_back(m); } say("Loaded " + juce::String(p.name) + "."); if (t == Type::Fx) readAt = juce::Time::getMillisecondCounter() + 200; });
+        link.readSlot(t, bank, slot, [this, t] (bool ok, const Preset& p, const std::string& why) { if (! ok) { say("Could not read it: " + juce::String(why)); return; } got(p); link.load(p); say("Loaded " + juce::String(p.name) + "."); if (t == Type::Fx) readAt = juce::Time::getMillisecondCounter() + 200; });
     }
     void stepSlot(int d) { const int i = juce::jlimit(0, 499, shownBank * 100 + shownSlot + d); loadSlot(Type::Patch, i / 100, i % 100); }
     void readLibrary(Type t)
@@ -158,7 +166,7 @@ public:
         if (blocked()) return; std::vector<std::pair<int, int>> v; for (int i = 0; i < Library::kCount[int(t)]; ++i) v.push_back({ i / 100, i % 100 });
         startJob("Reading " + juce::String(cobalt::typeName(t)) + (t == Type::Patch ? "es" : "s"), int(v.size()));
         link.readRange(t, v, [this] (int d, int) { jobDone = d; return ! stopJob.load(); }, [this] (bool ok, std::vector<Preset> r, const std::string& why)
-        { endJob(); for (auto& p : r) got(p); say(ok ? "Read " + juce::String(int(r.size())) + " from the synth." : "Reading stopped: " + juce::String(why) + "."); });
+        { endJob(); say(ok ? "Read " + juce::String(int(r.size())) + " from the synth." : "Reading stopped: " + juce::String(why) + "."); });
     }
     // Everything in the synth to one file. What cannot be read is said, never left out quietly.
     void backupAll(const juce::File& f, std::function<void(bool, juce::String)> done = {})
@@ -393,16 +401,25 @@ private:
         if (again) { again = false; if (autoConnect) connectMidi(); }
         if (direct())
         {
-            if (! isOnline && ! saying && (helloAt == 0 || int(now - helloAt) > (helloTries < 3 ? 900 : 4000))) { helloAt = now | 1; ++helloTries; saying = true; link.hello([this] (bool ok, const std::string&) { saying = false; if (ok) { isOnline = true; port.greeted = true; helloTries = 0; if (link.taken) say("Another editor may be connected to the synth. Close MODALapp if something is odd."); if (recall) { recall = false; sendRecall = true; } else readSynth(); } }); }
+            if (! isOnline && ! saying && (helloAt == 0 || int(now - helloAt) > (helloTries < 3 ? 900 : 4000))) { helloAt = now | 1; ++helloTries; saying = true; link.hello([this] (bool ok, const std::string&) { saying = false; if (ok) { isOnline = true; const bool greetedBefore = port.greeted.exchange(true); helloTries = 0; namesAt = 0; namesFailed = 0; if (link.taken && ! greetedBefore) say("Another editor may be connected to the synth. Close MODALapp if something is odd."); if (recall) { recall = false; sendRecall = true; } else readSynth(); } }); }
             if (isOnline && sendRecall) { sendRecall = recall = false; link.sendPatch(buildPatch()); say("The project's sound was sent to the synth."); }
             if (synthMoved.exchange(false) && ! busyWriting) readAt = (now + 150) | 1;
             if (readAt != 0 && int(now - readAt) >= 0) { readAt = 0; if (isOnline && ! busyWriting) readSynth(); }
+            fillNames();
             link.tick(now);
         }
         else { saying = false; if (busyWriting || working()) { endJob(); link.reset(); busyWriting = false; say("The connection was lost. Nothing more was written."); } if (readAt != 0 && int(now - readAt) >= 0) readAt = 0; }
         const int want = link.waiting() > 0 ? 4 : 16; if (getTimerInterval() != want) startTimer(want);
         if (libraryDirty && autoConnect && ! working() && ! busyWriting && now - librarySaved > 3000) { librarySaved = now; libraryDirty = false; library.save(); }
     }
+    // The names nobody has read yet come in by themselves, one at a time and only while nothing else is going on.
+    void fillNames()
+    {
+        if (! autoNames || ! isOnline || working() || busyWriting || saying || readAt != 0 || link.waiting() > 0 || namesFailed > 2) return;
+        auto& all = library.slots[0]; while (namesAt < all.size() && all[namesAt].known) ++namesAt; if (namesAt >= all.size()) return;
+        const int i = int(namesAt); link.readSlot(Type::Patch, i / 100, i % 100, [this] (bool ok, const Preset& p, const std::string&) { ++namesAt; if (! ok) { ++namesFailed; return; } namesFailed = 0; got(p); if (p.bank == shownBank && p.slot == shownSlot && shownName == "Patch " + label(p.bank, p.slot)) shownName = p.name; });
+    }
+    size_t namesAt = 0; int namesFailed = 0;
     void applyFromSynth(const Preset& p, bool whole) { if (! p.valid()) return; applyPatch(p.patch(), false); if (whole || ! p.name.empty()) setShown(p.bank, p.slot, p.name); edited = false; remember(); }
     void setShown(int b, int s, const std::string& n)
     {

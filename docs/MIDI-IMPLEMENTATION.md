@@ -155,11 +155,15 @@ Notes on the chart:
 - Settings pages list: Channel, Omni, Pitchbend Range, MPE Mode, MPE Master Channel, MPE Num Channels, MPE Pitchbend Range, DIN In/Out Filters, DIN Thru, USB Thru, Arp/Seq Out, MIDI-in Oct Offset, MIDI-in Monitor.
 
 ## Presets (SysEx)
-The plugin reads and writes patches, sequences and FX presets. The messages it uses are in `src/CobaltLink.h`, the place of every control inside a patch is in `src/CobaltMap.h`. Tested against a simulated synth only, not yet on the real unit.
+The plugin reads and writes patches, sequences and FX presets. The messages it uses are in `src/CobaltLink.h`, the place of every control inside a patch is in `src/CobaltMap.h`. Reading patches, FX presets and sequences is confirmed on a real unit; storing is not yet.
 
-First contact: `F0 00 21 07 64 01 01 F7` (a general address, not the Cobalt's 19). A Cobalt8 answers `F0 00 21 07 19 01 02 <session> <x> F7`; the editor then sends `19 01 04 00` (editor is here) and before it closes `19 01 04 01` (editor leaves). A real unit does not answer 19 01 01 (seen 2026-12-23).
+First contact: `F0 00 21 07 64 01 01 F7` (a general address, not the Cobalt's 19). A Cobalt8 answers `F0 00 21 07 19 01 02 <session> <x> F7`. The editor then gives it a session number, `19 01 04 7E`, and sets it back to 0 before it closes, `19 01 04 00`. Without a session a real unit still reads out its slots, but does not answer `19 01 03` (the sound now playing) and does not tell its settings.
 
-A sequence travels as two data messages (command 10): the first number after the command is the part (0 or 1), the second the slot. The parts hold 3512 and 608 bytes, packed in groups of 8 (seven bytes and their top bits). Their meaning is not known yet. The name follows as for the other presets.
+A sequence travels in two parts (command 10): the first number after the command is the part (0 or 1), the second the slot. The parts hold 3512 and 608 bytes. A real unit sends them in pieces of 200 bytes about 20 ms apart (18 and 4 pieces), after the name. Both are packed in groups of 8: seven bytes, then their top bits (bit 6 belongs to the first).
+
+Inside, read from four sequences of a real unit:
+- Part 0, 3073 bytes: 512 notes of 6 bytes (note, velocity, start high and low, length high and low), FF FF for an empty one, then one 0. Start and length are ticks; the tick size is not confirmed.
+- Part 1, 532 bytes: four lanes of 131 bytes (what it moves, FE = nothing; 128 values, FF = none; two bytes that were 1 and 1), then 8 bytes, of which the first looks like the tempo. Not confirmed.
 
 The synth's own menu settings are one command each, `F0 00 21 07 19 <command> <value> F7`; the list with values is in `src/SynthMenu.h`. Lists count from 0. DIN and USB thru (0F) and the socket filters (0D) take the part first; in a filter 1 means blocked. What the synth tells of them by itself is not known yet. All of this is untested on hardware.
 

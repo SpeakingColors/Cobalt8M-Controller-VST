@@ -34,12 +34,15 @@ int main(int argc, char** argv)
     CHECK(frame(0x17, { 1, 2 }) == Bytes({ 0xF0, 0, 0x21, 7, 0x19, 0x17, 1, 2, 0xF7 })); CHECK(! isCobalt({ 0xF0, 0, 0x21, 7, 0x18, 0x17, 1, 0xF7 })); CHECK(! isCobalt({ 0xF0, 0, 0x21, 7, 0x19, 0x90, 1, 0xF7 })); CHECK(! isCobalt({}));
     CHECK(cleanName("  A\nB\xC3\xA9 ") == "AB" && cleanName(std::string(50, 'x')).size() == kMaxName);
     {   // reading, both orders of data and name
-        for (bool nf : { false, true }) { Rig r; r.sim.nameFirst = nf; bool ok = false; Preset got; r.link.hello([&] (bool o, const std::string&) { ok = o; }); r.run(300); CHECK(ok && r.link.firmware == "2.1" && ! r.link.taken); CHECK(r.sim.seen.size() == 2 && r.sim.seen[0] == (Bytes { 0xF0, 0, 0x21, 7, 0x64, 1, 1, 0xF7 }) && r.sim.seen[1] == frame(0x01, { 4, 0 }));
+        for (bool nf : { false, true }) { Rig r; r.sim.nameFirst = nf; bool ok = false; Preset got; r.link.hello([&] (bool o, const std::string&) { ok = o; }); r.run(300); CHECK(ok && r.link.firmware == "2.1" && ! r.link.taken); CHECK(r.sim.seen.size() == 2 && r.sim.seen[0] == (Bytes { 0xF0, 0, 0x21, 7, 0x64, 1, 1, 0xF7 }) && r.sim.seen[1] == frame(0x01, { 4, 0x7E }) && Link::editorLeaves() == frame(0x01, { 4, 0 }));
             r.link.readSlot(Type::Patch, 2, 31, [&] (bool o, const Preset& p, const std::string&) { ok = o; got = p; }); ok = false; r.run(100); CHECK(ok && got.name == "P2-31" && got.bank == 2 && got.slot == 31 && got.data.size() == 128);
             r.sim.edit[0] = r.sim.mem[0][456]; ok = false; r.link.readCurrent([&] (bool o, const Preset& p, const std::string&) { ok = o; got = p; }); r.run(100); CHECK(ok && got.bank == 4 && got.slot == 56 && got.name == "P4-56"); }
     }
     {   // a synth that never says the name still gives the sound
         Rig r; r.sim.noName = true; bool ok = false; Preset got; r.link.readSlot(Type::Patch, 0, 5, [&] (bool o, const Preset& p, const std::string&) { ok = o; got = p; }); r.run(3000); CHECK(ok && got.name.empty() && got.data.size() == 128); }
+    for (int old : { 1, 0x7E })
+    {   // a session somebody never closed is closed first
+        Rig r; r.sim.strict = true; r.sim.session = old; bool ok = false; r.link.hello([&] (bool o, const std::string&) { ok = o; }); r.run(300); CHECK(ok && r.link.taken == (old == 0x7E) && r.sim.seen.size() == 3 && r.sim.seen[1] == Link::editorLeaves() && r.sim.seen[2] == Link::editorHere() && r.sim.open && r.link.told.size() == 5); }
     {   // nobody there
         Rig r; r.sim.dead = true; bool called = false, ok = true; r.link.hello([&] (bool o, const std::string&) { called = true; ok = o; }); r.run(2000); CHECK(called && ! ok); CHECK(r.link.waiting() == 0); }
     {   // only reading commands go out while reading everything, and never the ones that change settings
@@ -79,11 +82,17 @@ int main(int argc, char** argv)
         { Bytes b = m[0]; CHECK(! readFile(b).error.empty()); b.insert(b.end(), m[0].begin(), m[0].end()); CHECK(! readFile(b).error.empty()); CHECK(! readFile(m[1]).error.empty()); Bytes c = m[0]; auto w = m[1]; w[7] = 9; c.insert(c.end(), w.begin(), w.end()); CHECK(! readFile(c).error.empty()); }
         { Bytes b = got.nameMessage(); b.insert(b.end(), m[0].begin(), m[0].end()); b.insert(b.end(), m[1].begin(), m[1].end()); const auto x = readFile(b); CHECK(x.error.empty() && x.presets.size() == 1 && x.presets[0].name == "P0-42"); }
         r.sim.half = true; ok = true; r.link.readSlot(Type::Sequence, 0, 42, [&] (bool o, const Preset&, const std::string& w) { ok = o; why = w; }); r.run(6000); CHECK(! ok && why == "only a part of it came"); r.sim.half = false;
-        ok = true; r.link.readSlot(Type::Sequence, 0, 7, [&] (bool o, const Preset&, const std::string& w) { ok = o; why = w; }); r.link.tick(r.t); r.sim.out.clear(); r.link.receive(frame(0x10, Bytes(300, 1)), r.t); r.run(6000); CHECK(! ok && why.find("does not know") != std::string::npos);
+        ok = true; r.link.readSlot(Type::Sequence, 0, 7, [&] (bool o, const Preset&, const std::string& w) { ok = o; why = w; }); r.link.tick(r.t); r.sim.out.clear(); r.link.receive(frame(0x10, Bytes(4000, 1)), r.t); r.run(6000); CHECK(! ok && why.find("does not know") != std::string::npos);
     }
+    {   // the exact pieces of a real unit: 200 bytes each, 112 at the end of part 0, 8 at the end of part 1
+        Rig r; auto s = r.sim.mem[1][3]; for (size_t i = 0; i < s.data.size(); ++i) s.data[i] = uint8_t((i * 13 + i / 200) & 127); const auto v = s.pieces(); CHECK(v.size() == 22 && v[0].size() == 209 && v[17].size() == 112 + 9 && v[17][6] == 0 && v[18][6] == 1 && v[21].size() == 17);
+        Bytes f2; for (auto& m : v) f2.insert(f2.end(), m.begin(), m.end()); const auto n = s.nameMessage(); f2.insert(f2.end(), n.begin(), n.end()); auto x = readFile(f2); CHECK(x.error.empty() && x.presets.size() == 1 && x.presets[0].data == s.data && x.presets[0].name == s.name);
+        Bytes gone(f2.begin(), f2.begin() + 209 * 5); gone.insert(gone.end(), f2.begin() + 209 * 6, f2.end()); CHECK(! readFile(gone).error.empty());          // one piece missing
+        for (bool w : { false, true }) { r.sim.wantWhole = w; bool ok = false; r.link.write(s, 0, w ? 61 : 60, [&] (bool o, const std::string&) { ok = o; }); r.run(9000); CHECK(ok && r.sim.mem[1][w ? 61 : 60].data == s.data && r.sim.mem[1][w ? 61 : 60].name == s.name); } r.sim.wantWhole = false;
+        r.sim.whole = true; bool ok = false; Preset g; r.link.readSlot(Type::Sequence, 0, 60, [&] (bool o, const Preset& p, const std::string&) { ok = o; g = p; }); r.run(500); CHECK(ok && g.data == s.data); }
     {   // the synth's own menu: asked for, told, changed; one message for one choice
         std::set<std::string> idset; for (auto& s : synthMenu()) { CHECK(idset.insert(s.id).second && s.lo <= s.hi && ! s.tip.empty() && s.cmd[0] != 0x09 && (s.cmd[0] < 0x41 || s.cmd[0] > 0x45)); CHECK(s.list.empty() || int(s.list.size()) == s.hi - s.lo + 1); for (int x = s.lo; x <= s.hi; ++x) CHECK(! s.text(x).empty() && s.text(x) != "?"); CHECK(s.text(s.hi + 1) == "?"); } CHECK(idset.size() == 44);
-        Rig r; bool ok = false; r.link.readMenu([&] (bool o, const std::string&) { ok = o; }); r.run(1000); CHECK(ok && r.link.told.size() == 5 && r.link.told[0x2A] == 2 && r.link.channel == 1 && r.sim.seen.size() == 1 && r.sim.seen[0] == frame(0x01, { 4, 0 }));
+        Rig r; bool ok = false; r.link.readMenu([&] (bool o, const std::string&) { ok = o; }); r.run(1000); CHECK(ok && r.link.told.size() == 5 && r.link.told[0x2A] == 2 && r.link.channel == 1 && r.sim.seen.size() == 1 && r.sim.seen[0] == frame(0x01, { 4, 0x7E }));
         for (auto& s : synthMenu()) for (int x : { s.lo, s.hi }) { r.sim.seen.clear(); CHECK(r.link.setMenu(s, x)); r.run(20); CHECK(r.sim.seen.size() == 1 && isCobalt(r.sim.seen[0]) && int(r.sim.seen[0][5]) == s.cmd[0] && r.sim.seen[0].size() == 6 + s.cmd.size() + 1 && int(r.sim.seen[0][5 + s.cmd.size()]) == (s.flip ? s.hi + s.lo - x : x)); } CHECK(! r.link.setMenu(*findSetting("velo"), 6) && ! r.link.setMenu(*findSetting("mpe_n"), 0) && r.sim.writes == 0);
         r.link.receive(frame(0x2A, { 99 }), r.t); CHECK(r.link.told[0x2A] == 2);      // nonsense is not believed
         r.sim.dead = true; ok = true; r.link.readMenu([&] (bool o, const std::string&) { ok = o; }); r.run(1000); CHECK(! ok); r.link.reset(); CHECK(r.link.told.empty());
