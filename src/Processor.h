@@ -41,6 +41,7 @@ public:
         pending = std::make_unique<std::atomic<int>[]>(n); incoming = std::make_unique<std::atomic<int>[]>(n); movedAt = std::make_unique<std::atomic<juce::uint32>[]>(n); silent = std::make_unique<std::atomic<bool>[]>(n); byMap.assign(mapRes.params.size(), -1);
         for (size_t i = 0; i < n; ++i) { pending[i] = -1; incoming[i] = -1; movedAt[i] = 0; silent[i] = false; byMap[size_t(slots[i].map)] = int(i); slots[i].param->addListener(this); }
         for (size_t b = 0; b < cobalt::kPatchBytes; ++b) byteSlot[b] = cobalt::patchIds()[b] ? findSlot(cobalt::patchIds()[b]) : -1;
+        inPatch.assign(n, false); for (const int s : byteSlot) if (s >= 0) inPatch[size_t(s)] = true;
         initPatch = buildPatch(); history.push_back(initPatch); ab[0] = ab[1] = initPatch;
         port.onReceive = [this] (const juce::uint8* d, int len) { receiveFromSynth(d, len); };
         { const auto b = cobalt::Link::editorLeaves(); port.goodbye = juce::MidiMessage(b.data(), int(b.size())); }
@@ -395,7 +396,7 @@ private:
         for (int k = 0; k < count; ++k)
         {
             const int i = (rotate + k) % count, v = pending[size_t(i)].load(); if (v < 0) continue; pending[size_t(i)].exchange(-1);
-            const auto& p = mapRes.params[size_t(slots[size_t(i)].map)]; rotate = (i + 1) % count; const int channel = knobs > 0 && ! (p.kind == ctl::Kind::CC && p.a == 74) ? knobs : notes;
+            lastSlot = i; const auto& p = mapRes.params[size_t(slots[size_t(i)].map)]; rotate = (i + 1) % count; const int channel = knobs > 0 && ! (p.kind == ctl::Kind::CC && p.a == 74) ? knobs : notes;
             if (p.kind == ctl::Kind::CC) { out[0] = ctl::cc(channel, p.a, v); n = 1; } else { out[0] = ctl::cc(channel, 99, p.a); out[1] = ctl::cc(channel, 98, p.b); out[2] = ctl::cc(channel, 38, v); out[3] = ctl::cc(channel, 6, p.idx); n = 4; }
             return true;
         }
@@ -407,7 +408,13 @@ private:
           for (auto w : uiMidi) { const juce::uint8 b[3] { juce::uint8(w), juce::uint8(w >> 8), juce::uint8(w >> 16) }; const int kind = b[0] & 0xF0; m.addEvent(b, kind == 0xC0 || kind == 0xD0 ? 2 : 3, 0); } uiMidi.clear();
           if (! toSynth.empty()) { for (auto& b : toSynth) m.addEvent(b.data(), int(b.size()), 0); toSynth.clear(); return; } }
         if (control.load() < 0) { bool any = false; for (const int i : byteSlot) if (i >= 0 && pending[size_t(i)].exchange(-1) >= 0) any = true; if (any) wholeSound = true; }
-        ctl::Msg out[4]; int n = 0; if (nextPending(channelParam->get(), out, n, controlChannel())) for (int i = 0; i < n; ++i) { const juce::uint8 b[3] { out[i].status, out[i].d1, out[i].d2 }; m.addEvent(b, 3, 0); }
+        ctl::Msg out[4]; int n = 0; if (nextPending(channelParam->get(), out, n, controlChannel()))
+        {
+            for (int i = 0; i < n; ++i) { const juce::uint8 b[3] { out[i].status, out[i].d1, out[i].d2 }; m.addEvent(b, 3, 0); }
+            // A real unit was seen that plays the notes of its channel but ignores every knob there, and nothing tells the plugin so.
+            // The whole sound always arrives, so it follows each move. A synth that did take the knob hears no difference.
+            if (inPatch[size_t(lastSlot)]) { wholeSound = true; knobAt = juce::Time::getMillisecondCounter() | 1; }
+        }
     }
     void receiveFromSynth(const juce::uint8* d, int len)             // MIDI thread
     {
@@ -441,8 +448,8 @@ private:
             if (isOnline && sendRecall) { sendRecall = recall = false; play(buildPatch()); say("The project's sound was sent to the synth."); }
             if (synthMoved.exchange(false) && ! busyWriting) readAt = (now + 150) | 1;
             if (readAt != 0 && int(now - readAt) >= 0) { readAt = 0; if (isOnline && ! busyWriting) readSynth(false); }
-            if (wholeSound.load() && ! haveBase) wholeSound = false;      // nothing known yet to build on
-            if (wholeSound.load() && isOnline && ! busyWriting && ! working() && link.waiting() == 0 && int(now - lastSent) > 40) { wholeSound = false; play(buildPatch()); }
+            if (wholeSound.load() && ! haveBase) { wholeSound = false; if (isOnline && ! busyWriting) say("Click a preset first, so the plugin knows the synth's sound. Then the knobs work."); }      // nothing known yet to build on
+            if (wholeSound.load() && isOnline && ! busyWriting && ! working() && link.waiting() == 0 && int(now - lastSent) > (SynthPort::isCobalt(port.name) ? 30 : 150)) { wholeSound = false; play(buildPatch()); }
             fillNames();
             link.tick(now);
         }
@@ -453,7 +460,7 @@ private:
     // The names nobody has read yet come in by themselves, one at a time and only while nothing else is going on.
     void fillNames()
     {
-        if (! autoNames || ! isOnline || working() || busyWriting || saying || readAt != 0 || loading >= 0 || int(juce::Time::getMillisecondCounter() - lastSent) < 250 || link.waiting() > 0 || namesFailed > 2) return;
+        if (! autoNames || ! isOnline || working() || busyWriting || saying || readAt != 0 || loading >= 0 || int(juce::Time::getMillisecondCounter() - lastSent) < 250 || (knobAt != 0 && int(juce::Time::getMillisecondCounter() - knobAt) < 1500) || link.waiting() > 0 || namesFailed > 2) return;
         auto& all = library.slots[0]; while (namesAt < all.size() && all[namesAt].known) ++namesAt; if (namesAt >= all.size()) return;
         const int i = int(namesAt); link.readSlot(Type::Patch, i / 100, i % 100, [this] (bool ok, const Preset& p, const std::string&) { ++namesAt; if (! ok) { ++namesFailed; return; } namesFailed = 0; got(p); if (p.bank == shownBank && p.slot == shownSlot && shownName == "Patch " + label(p.bank, p.slot)) shownName = p.name; });
     }
@@ -547,7 +554,7 @@ private:
     std::atomic<int> heardCount { 0 }, tickCount { 0 }; MessageLog messages; std::map<std::string, int> menuChosen; ctl::Decoder decoder, fromSynth; ctl::LoopGuard guard; cobalt::Link link;
     double sampleRate = 48000.0, clockPhase = 0; int blockSize = 512; int64_t clock = 0; bool autoConnect = true;
     juce::AbstractFifo fifo { 256 }; std::array<uint32_t, 256> ring {};
-    std::unique_ptr<std::atomic<int>[]> pending, incoming; std::unique_ptr<std::atomic<juce::uint32>[]> movedAt; std::unique_ptr<std::atomic<bool>[]> silent; std::vector<int> byMap; std::array<int, cobalt::kPatchBytes> byteSlot {}; int rotate = 0;
+    std::unique_ptr<std::atomic<int>[]> pending, incoming; std::unique_ptr<std::atomic<juce::uint32>[]> movedAt; std::unique_ptr<std::atomic<bool>[]> silent; std::vector<int> byMap; std::array<int, cobalt::kPatchBytes> byteSlot {}; int rotate = 0, lastSlot = 0; std::vector<bool> inPatch; std::atomic<juce::uint32> knobAt { 0 };
     std::atomic<int> filterBits { 15 }; std::atomic<bool> clockOut { false }, touched { false }, gestureEnded { false }, synthMoved { false }, wholeSound { false }; std::atomic<int> notesOut { 0 };
     juce::CriticalSection outLock, inLock; std::vector<cobalt::Bytes> toSynth; std::vector<uint32_t> uiMidi; std::deque<cobalt::Bytes> inbox;
     Patch base {}, initPatch {}, ab[2] {}; bool haveBase = false; std::vector<Patch> history; size_t historyAt = 0; juce::uint32 touchedOnSynth = 0;

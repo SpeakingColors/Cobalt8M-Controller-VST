@@ -20,10 +20,10 @@ Your Modal Cobalt8M inside your DAW: every knob, both ways, with its whole prese
 - Undo, redo, A and B, Init, a random button that makes playable sounds, envelopes and waves you can drag.
 
 ## Status
-**0.4.4, being tested on a real Cobalt8M (Windows, Ableton Live 12).** Seen to work there: finding the synth, playing it, sending whole sounds, reading patches, names, FX presets and sequences, saving a preset to a file. That unit does not follow knobs and preset changes on its note channel; from 0.4.4 the plugin looks for the channel that works, or sends whole sounds. That is not confirmed there yet. Storing has only been tried on a make-believe synth. Make a backup before you store something. Not included: drawing sequencer steps and firmware updates.
+**0.4.5, being tested on a real Cobalt8M (Windows with Ableton Live 12, Linux with Bitwig).** Seen to work there: finding the synth, playing it, sending whole sounds, reading patches, names, FX presets and sequences, saving a preset to a file. That unit does not follow knobs and preset changes on its note channel; from 0.4.5 every knob move is followed by the whole sound, which that unit does take. That is not confirmed there yet. Storing has only been tried on a make-believe synth. Make a backup before you store something. Not included: drawing sequencer steps and firmware updates.
 
 ## Download
-Test builds are on the [Releases page](https://github.com/SpeakingColors/Cobalt8M-Controller-VST/releases).
+Downloads are on the [Releases page](https://github.com/SpeakingColors/Cobalt8M-Controller-VST/releases).
 
 ## Install notes
 - **Windows:** the installer is not signed, so SmartScreen may show "Windows protected your PC": click More info, then Run anyway. How to avoid it: [code signing notes](docs/code-signing-policy.md).

@@ -108,6 +108,10 @@ static void names()
         Rig r; r.sim.mute = true; r.sim.listen = 99; r.sim.onSlot = 344; r.run(1500); r.proc.loadSlot(Type::Patch, 1, 7); r.run(7000); CHECK(r.sim.edit[0].data == r.sim.mem[0][107].data && r.proc.control == -1 && r.proc.shownName == "P1-7"); r.sim.seen.clear(); for (int i = 0; i <= 50; ++i) { r.proc.setValue("cc_34", 40 + i); r.run(4); } r.run(150); CHECK(r.sim.edit[0].data[24] == 90); int n = 0; for (auto& m : r.sim.seen) n += m[5] == 2; CHECK(n >= 2 && n <= 9);
         r.proc.storeCurrent(2, 3, "Whole"); CHECK(r.settle()); CHECK(r.sim.mem[0][203].data[24] == 90 && r.sim.mem[0][203].name == "Whole"); CHECK(r.proc.idle());
     }
+    {   // the first knob after opening the window, no preset clicked: a synth that is deaf to knobs must still follow, and quickly
+        Rig r; r.sim.listen = 99; r.run(1500); CHECK(r.proc.online()); r.sim.seen.clear(); r.proc.setValue("cc_34", 93); r.proc.setValue("nr_129", 21); r.run(120); CHECK(r.sim.edit[0].data[24] == 93 && r.sim.edit[0].data[60] == 21); CHECK(r.proc.value("cc_34") == 93);
+        for (int i = 0; i <= 40; ++i) { r.proc.setValue("cc_34", 20 + i); r.run(5); } r.run(120); CHECK(r.sim.edit[0].data[24] == 60 && r.proc.value("cc_34") == 60);
+    }
     {   // a synth that never says what is playing: the preset chosen here is read from its place
         Rig r; r.sim.mute = true; r.run(1500); CHECK(r.proc.online()); r.sim.mem[0][413].data[24] = 55; r.sim.mem[0][413].name = "Drive"; r.proc.loadSlot(Type::Patch, 4, 13); r.run(1600); CHECK(r.proc.value("cc_34") == 55 && r.proc.shownName == "Drive" && ! r.proc.edited);
     }
